@@ -79,6 +79,54 @@ describe('createDocumentUpload', () => {
     });
   });
 
+  it('rolls back the document row when job creation fails', async () => {
+    const deletedIds: string[] = [];
+
+    const requestClient = {
+      from(table: string) {
+        if (table === 'documents') {
+          return {
+            insert: async () => ({error: null}),
+            delete() {
+              return {
+                eq: async (_column: string, value: string) => {
+                  deletedIds.push(value);
+                  return {error: null};
+                },
+              };
+            },
+          };
+        }
+
+        return {
+          insert: async () => ({error: {message: 'job insert failed'}}),
+        };
+      },
+    };
+
+    await expect(
+      createDocumentUpload(
+        {
+          request: createRequest(),
+          projectId: 'project-a',
+          filename: 'story.txt',
+          mimeType: 'text/plain',
+        },
+        {
+          generateId: () => 'doc-fixed-1',
+          requireProjectAccessFn: async () => ({
+            user: {id: 'user-a'} as never,
+            accessToken: 'token-member-a',
+            requestClient: requestClient as never,
+            project: {id: 'project-a', studioId: 'studio-a'},
+          }),
+        },
+      ),
+    ).rejects.toEqual(new AuthError(500, 'Failed to create ingestion_jobs: job insert failed'));
+
+    expect(deletedIds).toEqual(['doc-fixed-1']);
+  });
+
   it('rejects unsupported file types', async () => {
     await expect(
       createDocumentUpload(

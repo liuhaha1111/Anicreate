@@ -11,6 +11,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@cedrugs/pdf-parse": "^1.0.0",
     "@supabase/supabase-js": "^2.49.4",
     "express": "^4.21.2",
     "express-async-errors": "^3.1.1"

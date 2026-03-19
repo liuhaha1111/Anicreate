@@ -20,11 +20,11 @@ export interface DocumentProcessingStore {
   replaceChunks(documentId: string, projectId: string, chunks: string[]): Promise<void>;
   updateDocumentStatus(
     documentId: string,
-    payload: {status: 'processing' | 'ready' | 'failed'; failureReason: string | null},
+    payload: {status: 'uploaded' | 'processing' | 'ready' | 'failed'; failureReason: string | null},
   ): Promise<void>;
   updateJobStatus(
     jobId: string,
-    payload: {status: 'processing' | 'succeeded' | 'failed'; errorMessage: string | null},
+    payload: {status: 'queued' | 'processing' | 'succeeded' | 'failed'; errorMessage: string | null},
   ): Promise<void>;
 }
 
@@ -41,6 +41,11 @@ function toFailureMessage(error: unknown) {
   }
 
   return 'Document processing failed';
+}
+
+function isStoragePendingError(error: unknown) {
+  const message = toFailureMessage(error).toLowerCase();
+  return /not found|not uploaded|enoent|missing|no such key/.test(message);
 }
 
 export async function processDocumentJob(jobId: string, deps: ProcessDocumentJobDeps) {
@@ -69,8 +74,13 @@ export async function processDocumentJob(jobId: string, deps: ProcessDocumentJob
     await deps.store.updateDocumentStatus(document.id, {status: 'ready', failureReason: null});
     await deps.store.updateJobStatus(job.id, {status: 'succeeded', errorMessage: null});
   } catch (error) {
-    const failureMessage = toFailureMessage(error);
+    if (isStoragePendingError(error)) {
+      await deps.store.updateDocumentStatus(document.id, {status: 'uploaded', failureReason: null});
+      await deps.store.updateJobStatus(job.id, {status: 'queued', errorMessage: null});
+      throw error instanceof Error ? error : new Error(toFailureMessage(error));
+    }
 
+    const failureMessage = toFailureMessage(error);
     await deps.store.updateDocumentStatus(document.id, {status: 'failed', failureReason: failureMessage});
     await deps.store.updateJobStatus(job.id, {status: 'failed', errorMessage: failureMessage});
 

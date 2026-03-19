@@ -65,7 +65,7 @@ describe('processDocumentJob', () => {
     expect(store.replaceChunks).toHaveBeenCalledWith('doc-2', 'project-a', ['chunk-a', 'chunk-b']);
   });
 
-  it('marks document and job as failed when processing throws', async () => {
+  it('returns the job to queued when the storage object is not uploaded yet', async () => {
     const store = {
       getJob: vi.fn().mockResolvedValue({id: 'job-3', documentId: 'doc-3', projectId: 'project-a'}),
       getDocument: vi.fn().mockResolvedValue({
@@ -83,16 +83,49 @@ describe('processDocumentJob', () => {
       processDocumentJob('job-3', {
         store,
         readDocumentBytes: async () => {
+          throw new Error('storage object not found');
+        },
+      }),
+    ).rejects.toThrowError(/storage object not found/);
+
+    expect(store.updateDocumentStatus).toHaveBeenLastCalledWith('doc-3', {
+      status: 'uploaded',
+      failureReason: null,
+    });
+    expect(store.updateJobStatus).toHaveBeenLastCalledWith('job-3', {
+      status: 'queued',
+      errorMessage: null,
+    });
+  });
+
+  it('marks document and job as failed when processing throws', async () => {
+    const store = {
+      getJob: vi.fn().mockResolvedValue({id: 'job-4', documentId: 'doc-4', projectId: 'project-a'}),
+      getDocument: vi.fn().mockResolvedValue({
+        id: 'doc-4',
+        projectId: 'project-a',
+        mimeType: 'text/plain',
+        storagePath: 'a.txt',
+      }),
+      replaceChunks: vi.fn().mockResolvedValue(undefined),
+      updateDocumentStatus: vi.fn().mockResolvedValue(undefined),
+      updateJobStatus: vi.fn().mockResolvedValue(undefined),
+    };
+
+    await expect(
+      processDocumentJob('job-4', {
+        store,
+        readDocumentBytes: async () => {
           throw new Error('storage read failed');
         },
       }),
     ).rejects.toThrowError(/storage read failed/);
 
-    expect(store.updateDocumentStatus).toHaveBeenCalledWith('doc-3', {
+    expect(store.updateDocumentStatus).toHaveBeenCalledWith('doc-4', {
       status: 'failed',
       failureReason: 'storage read failed',
     });
-    expect(store.updateJobStatus).toHaveBeenCalledWith('job-3', {
+    expect(store.updateJobStatus).toHaveBeenCalledWith('job-4', {
       status: 'failed',
       errorMessage: 'storage read failed',
     });

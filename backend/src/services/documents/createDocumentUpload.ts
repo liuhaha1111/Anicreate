@@ -56,6 +56,16 @@ async function insertRow(
   }
 }
 
+async function rollbackDocument(
+  requestClient: ProjectAccessResult['requestClient'],
+  documentId: string,
+) {
+  const {error} = await requestClient.from('documents').delete().eq('id', documentId);
+  if (error) {
+    throw new AuthError(500, `Failed to rollback documents: ${error.message}`);
+  }
+}
+
 export async function createDocumentUpload(
   input: CreateDocumentUploadInput,
   deps: CreateDocumentUploadDeps = {},
@@ -79,11 +89,17 @@ export async function createDocumentUpload(
     status: 'uploaded',
     storage_path: storagePath,
   });
-  await insertRow(access.requestClient, 'ingestion_jobs', {
-    document_id: documentId,
-    project_id: access.project.id,
-    status: 'queued',
-  });
+
+  try {
+    await insertRow(access.requestClient, 'ingestion_jobs', {
+      document_id: documentId,
+      project_id: access.project.id,
+      status: 'queued',
+    });
+  } catch (error) {
+    await rollbackDocument(access.requestClient, documentId);
+    throw error;
+  }
 
   return {
     documentId,
