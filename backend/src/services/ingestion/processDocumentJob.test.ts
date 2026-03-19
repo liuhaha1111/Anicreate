@@ -1,0 +1,100 @@
+import {describe, expect, it, vi} from 'vitest';
+import {processDocumentJob} from './processDocumentJob.js';
+
+function toBytes(input: string) {
+  return new TextEncoder().encode(input);
+}
+
+describe('processDocumentJob', () => {
+  it('processes text documents into chunks and marks document ready', async () => {
+    const store = {
+      getJob: vi.fn().mockResolvedValue({id: 'job-1', documentId: 'doc-1', projectId: 'project-a'}),
+      getDocument: vi.fn().mockResolvedValue({
+        id: 'doc-1',
+        projectId: 'project-a',
+        mimeType: 'text/plain',
+        storagePath: 'a.txt',
+      }),
+      replaceChunks: vi.fn().mockResolvedValue(undefined),
+      updateDocumentStatus: vi.fn().mockResolvedValue(undefined),
+      updateJobStatus: vi.fn().mockResolvedValue(undefined),
+    };
+
+    await processDocumentJob('job-1', {
+      store,
+      readDocumentBytes: async () => toBytes('Alpha section.\n\nBeta section.'),
+    });
+
+    expect(store.replaceChunks).toHaveBeenCalledWith('doc-1', 'project-a', ['Alpha section.', 'Beta section.']);
+    expect(store.updateDocumentStatus).toHaveBeenCalledWith('doc-1', {
+      status: 'ready',
+      failureReason: null,
+    });
+    expect(store.updateJobStatus).toHaveBeenCalledWith('job-1', {
+      status: 'succeeded',
+      errorMessage: null,
+    });
+  });
+
+  it('uses pdf extraction then the same chunking path', async () => {
+    const extractPdfText = vi.fn().mockResolvedValue('PDF line one.\n\nPDF line two.');
+    const chunkTextFn = vi.fn().mockReturnValue(['chunk-a', 'chunk-b']);
+
+    const store = {
+      getJob: vi.fn().mockResolvedValue({id: 'job-2', documentId: 'doc-2', projectId: 'project-a'}),
+      getDocument: vi.fn().mockResolvedValue({
+        id: 'doc-2',
+        projectId: 'project-a',
+        mimeType: 'application/pdf',
+        storagePath: 'a.pdf',
+      }),
+      replaceChunks: vi.fn().mockResolvedValue(undefined),
+      updateDocumentStatus: vi.fn().mockResolvedValue(undefined),
+      updateJobStatus: vi.fn().mockResolvedValue(undefined),
+    };
+
+    await processDocumentJob('job-2', {
+      store,
+      readDocumentBytes: async () => toBytes('ignored bytes'),
+      extractPdfText,
+      chunkTextFn,
+    });
+
+    expect(extractPdfText).toHaveBeenCalledTimes(1);
+    expect(chunkTextFn).toHaveBeenCalledWith('PDF line one.\n\nPDF line two.');
+    expect(store.replaceChunks).toHaveBeenCalledWith('doc-2', 'project-a', ['chunk-a', 'chunk-b']);
+  });
+
+  it('marks document and job as failed when processing throws', async () => {
+    const store = {
+      getJob: vi.fn().mockResolvedValue({id: 'job-3', documentId: 'doc-3', projectId: 'project-a'}),
+      getDocument: vi.fn().mockResolvedValue({
+        id: 'doc-3',
+        projectId: 'project-a',
+        mimeType: 'text/plain',
+        storagePath: 'a.txt',
+      }),
+      replaceChunks: vi.fn().mockResolvedValue(undefined),
+      updateDocumentStatus: vi.fn().mockResolvedValue(undefined),
+      updateJobStatus: vi.fn().mockResolvedValue(undefined),
+    };
+
+    await expect(
+      processDocumentJob('job-3', {
+        store,
+        readDocumentBytes: async () => {
+          throw new Error('storage read failed');
+        },
+      }),
+    ).rejects.toThrowError(/storage read failed/);
+
+    expect(store.updateDocumentStatus).toHaveBeenCalledWith('doc-3', {
+      status: 'failed',
+      failureReason: 'storage read failed',
+    });
+    expect(store.updateJobStatus).toHaveBeenCalledWith('job-3', {
+      status: 'failed',
+      errorMessage: 'storage read failed',
+    });
+  });
+});
