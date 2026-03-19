@@ -21,7 +21,7 @@ export function getBearerToken(request: RequestWithHeaders): string | null {
 export function createRequestSupabaseClient(accessToken: string): SupabaseClient {
   const env = getEnv();
 
-  return createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
+  return createClient(env.supabaseUrl, env.supabaseAnonKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,

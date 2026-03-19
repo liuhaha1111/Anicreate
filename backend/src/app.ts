@@ -1,14 +1,22 @@
-import express, {type NextFunction, type Request, type Response} from 'express';
+import 'express-async-errors';
+import express, {type Express, type NextFunction, type Request, type Response} from 'express';
 import {AuthError} from './lib/auth/requireUser.js';
 
-export function createApp() {
+export interface CreateAppOptions {
+  registerRoutes?: (app: Express) => void;
+}
+
+export function createApp(options: CreateAppOptions = {}) {
   const app = express();
 
+  app.disable('x-powered-by');
   app.use(express.json({limit: '1mb'}));
 
   app.get('/health', (_request, response) => {
     response.status(200).json({status: 'ok'});
   });
+
+  options.registerRoutes?.(app);
 
   app.use((error: unknown, _request: Request, response: Response, next: NextFunction) => {
     if (error instanceof AuthError) {

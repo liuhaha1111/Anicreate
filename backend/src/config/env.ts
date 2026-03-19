@@ -8,6 +8,7 @@ export interface BackendEnv {
   nodeEnv: string;
   port: number;
   supabaseUrl: string;
+  supabaseAnonKey: string;
   supabaseServiceRoleKey: string;
   chatProvider: ChatProviderName;
   chatModel: string;
@@ -61,6 +62,7 @@ export function parseBackendEnv(input: NodeJS.ProcessEnv): BackendEnv {
     nodeEnv: input.NODE_ENV?.trim() || 'development',
     port: parsePort(input.PORT),
     supabaseUrl: readRequired(input, 'SUPABASE_URL'),
+    supabaseAnonKey: readRequired(input, 'SUPABASE_ANON_KEY'),
     supabaseServiceRoleKey: readRequired(input, 'SUPABASE_SERVICE_ROLE_KEY'),
     chatProvider,
     chatModel: readRequired(input, 'CHAT_MODEL'),
