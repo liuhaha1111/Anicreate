@@ -1,6 +1,7 @@
 import 'express-async-errors';
 import express, {type Express, type NextFunction, type Request, type Response} from 'express';
 import {AuthError} from './lib/auth/requireUser.js';
+import {registerContextRoutes} from './routes/context.js';
 import {registerDocumentRoutes} from './routes/documents.js';
 
 export interface CreateAppOptions {
@@ -18,6 +19,7 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   registerDocumentRoutes(app);
+  registerContextRoutes(app);
   options.registerRoutes?.(app);
 
   app.use((error: unknown, _request: Request, response: Response, next: NextFunction) => {
