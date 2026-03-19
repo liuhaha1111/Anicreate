@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+import {describe, expect, it} from 'vitest';
 import {parseBackendEnv} from './env.js';
 
 function createValidInput() {
@@ -14,42 +14,25 @@ function createValidInput() {
   };
 }
 
-function runTest(name: string, execute: () => void) {
-  try {
-    execute();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    console.error(`not ok - ${name}`);
-    throw error;
-  }
-}
+describe('parseBackendEnv', () => {
+  it('validates required variables', () => {
+    const input: Record<string, string> = createValidInput();
+    delete input.SUPABASE_URL;
 
-runTest('parseBackendEnv validates required variables', () => {
-  const input: Record<string, string> = createValidInput();
-  delete input.SUPABASE_URL;
+    expect(() => parseBackendEnv(input)).toThrowError(/Missing required environment variable: SUPABASE_URL/);
+  });
 
-  assert.throws(
-    () => parseBackendEnv(input),
-    /Missing required environment variable: SUPABASE_URL/,
-  );
-});
+  it('rejects unsupported chat provider values', () => {
+    const input: Record<string, string> = createValidInput();
+    input.CHAT_PROVIDER = 'unsupported-provider';
 
-runTest('parseBackendEnv rejects unsupported chat provider values', () => {
-  const input: Record<string, string> = createValidInput();
-  input.CHAT_PROVIDER = 'unsupported-provider';
+    expect(() => parseBackendEnv(input)).toThrowError(/Invalid CHAT_PROVIDER: unsupported-provider/);
+  });
 
-  assert.throws(
-    () => parseBackendEnv(input),
-    /Invalid CHAT_PROVIDER: unsupported-provider/,
-  );
-});
+  it('rejects unsupported embedding provider values', () => {
+    const input: Record<string, string> = createValidInput();
+    input.EMBEDDING_PROVIDER = 'invalid-embedding-provider';
 
-runTest('parseBackendEnv rejects unsupported embedding provider values', () => {
-  const input: Record<string, string> = createValidInput();
-  input.EMBEDDING_PROVIDER = 'invalid-embedding-provider';
-
-  assert.throws(
-    () => parseBackendEnv(input),
-    /Invalid EMBEDDING_PROVIDER: invalid-embedding-provider/,
-  );
+    expect(() => parseBackendEnv(input)).toThrowError(/Invalid EMBEDDING_PROVIDER: invalid-embedding-provider/);
+  });
 });

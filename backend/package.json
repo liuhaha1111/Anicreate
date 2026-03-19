@@ -7,7 +7,7 @@
     "dev": "tsx src/server.ts",
     "build": "tsc --project tsconfig.json",
     "start": "node dist/server.js",
-    "test": "npm run build --silent && node dist/config/env.test.js",
+    "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
