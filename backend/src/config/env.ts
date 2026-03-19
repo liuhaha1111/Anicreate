@@ -29,8 +29,8 @@ function parsePort(rawPort: string | undefined): number {
     return 4001;
   }
 
-  const parsed = Number.parseInt(rawPort, 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
+  const parsed = Number(rawPort);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
     throw new Error(`Invalid PORT: ${rawPort}`);
   }
 

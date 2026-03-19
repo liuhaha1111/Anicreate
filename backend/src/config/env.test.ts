@@ -15,6 +15,22 @@ function createValidInput() {
 }
 
 describe('parseBackendEnv', () => {
+  it('parses a valid env object and applies defaults', () => {
+    const input: Record<string, string> = createValidInput();
+    delete input.NODE_ENV;
+    delete input.PORT;
+
+    const parsed = parseBackendEnv(input);
+
+    expect(parsed).toMatchObject({
+      nodeEnv: 'development',
+      port: 4001,
+      supabaseUrl: 'https://example.supabase.co',
+      chatProvider: 'openai',
+      embeddingProvider: 'openai',
+    });
+  });
+
   it('validates required variables', () => {
     const input: Record<string, string> = createValidInput();
     delete input.SUPABASE_URL;
@@ -34,5 +50,12 @@ describe('parseBackendEnv', () => {
     input.EMBEDDING_PROVIDER = 'invalid-embedding-provider';
 
     expect(() => parseBackendEnv(input)).toThrowError(/Invalid EMBEDDING_PROVIDER: invalid-embedding-provider/);
+  });
+
+  it('rejects ports above 65535', () => {
+    const input: Record<string, string> = createValidInput();
+    input.PORT = '65536';
+
+    expect(() => parseBackendEnv(input)).toThrowError(/Invalid PORT: 65536/);
   });
 });
