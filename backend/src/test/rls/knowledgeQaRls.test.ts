@@ -1,4 +1,5 @@
 import {execSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {beforeAll, describe, expect, it} from 'vitest';
@@ -23,6 +24,8 @@ interface SeedContext {
   projectBId: string;
   documentAId: string;
   documentBId: string;
+  storageObjectAPath: string;
+  storageObjectBPath: string;
   qaSessionAId: string;
   qaSessionBId: string;
   userA: UserContext;
@@ -146,6 +149,26 @@ async function adminInsert(table: string, payload: JsonRecord) {
   return body[0] as JsonRecord;
 }
 
+async function adminInsertStorageObject(payload: JsonRecord) {
+  const response = await fetch(`${runtime.apiUrl}/rest/v1/objects?select=id,bucket_id,name`, {
+    method: 'POST',
+    headers: {
+      ...restHeaders(runtime.serviceRoleKey, runtime.serviceRoleKey),
+      Prefer: 'return=representation',
+      'Content-Profile': 'storage',
+      'Accept-Profile': 'storage',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const body = await parseResponse(response);
+  if (!response.ok || !Array.isArray(body) || body.length !== 1) {
+    throw new Error(`Admin insert failed for storage.objects (${response.status}): ${JSON.stringify(body)}`);
+  }
+
+  return body[0] as JsonRecord;
+}
+
 async function userSelect(user: UserContext, table: string, query: string) {
   const response = await fetch(`${runtime.apiUrl}/rest/v1/${table}?${query}`, {
     method: 'GET',
@@ -167,6 +190,38 @@ async function userInsert(user: UserContext, table: string, payload: JsonRecord)
       authorization: `Bearer ${user.accessToken}`,
       'content-type': 'application/json',
       Prefer: 'return=representation',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const body = await parseResponse(response);
+  return {status: response.status, body};
+}
+
+async function userSelectStorageObjects(user: UserContext, query: string) {
+  const response = await fetch(`${runtime.apiUrl}/rest/v1/objects?${query}`, {
+    method: 'GET',
+    headers: {
+      apikey: runtime.anonKey,
+      authorization: `Bearer ${user.accessToken}`,
+      'Accept-Profile': 'storage',
+    },
+  });
+
+  const body = await parseResponse(response);
+  return {status: response.status, body};
+}
+
+async function userInsertStorageObject(user: UserContext, payload: JsonRecord) {
+  const response = await fetch(`${runtime.apiUrl}/rest/v1/objects?select=id,bucket_id,name`, {
+    method: 'POST',
+    headers: {
+      apikey: runtime.anonKey,
+      authorization: `Bearer ${user.accessToken}`,
+      'content-type': 'application/json',
+      Prefer: 'return=representation',
+      'Content-Profile': 'storage',
+      'Accept-Profile': 'storage',
     },
     body: JSON.stringify(payload),
   });
@@ -214,19 +269,37 @@ beforeAll(async () => {
   const projectAId = String(projectA.id);
   const projectBId = String(projectB.id);
 
+  const documentAId = randomUUID();
+  const documentBId = randomUUID();
+  const storageObjectAPath = `${studioAId}/${projectAId}/${documentAId}/a-${runId}.txt`;
+  const storageObjectBPath = `${studioBId}/${projectBId}/${documentBId}/b-${runId}.txt`;
+
   const documentA = await adminInsert('documents', {
+    id: documentAId,
     project_id: projectAId,
     filename: `a-${runId}.txt`,
     mime_type: 'text/plain',
     status: 'ready',
-    storage_path: `${projectAId}/a-${runId}.txt`,
+    storage_path: storageObjectAPath,
   });
   const documentB = await adminInsert('documents', {
+    id: documentBId,
     project_id: projectBId,
     filename: `b-${runId}.txt`,
     mime_type: 'text/plain',
     status: 'ready',
-    storage_path: `${projectBId}/b-${runId}.txt`,
+    storage_path: storageObjectBPath,
+  });
+
+  await adminInsertStorageObject({
+    bucket_id: 'qa-documents',
+    name: storageObjectAPath,
+    metadata: {'seeded-by': 'knowledgeQaRls'},
+  });
+  await adminInsertStorageObject({
+    bucket_id: 'qa-documents',
+    name: storageObjectBPath,
+    metadata: {'seeded-by': 'knowledgeQaRls'},
   });
 
   const qaSessionA = await adminInsert('qa_sessions', {
@@ -247,6 +320,8 @@ beforeAll(async () => {
     projectBId,
     documentAId: String(documentA.id),
     documentBId: String(documentB.id),
+    storageObjectAPath,
+    storageObjectBPath,
     qaSessionAId: String(qaSessionA.id),
     qaSessionBId: String(qaSessionB.id),
     userA: {
@@ -298,7 +373,7 @@ describe('knowledge QA RLS', () => {
       filename: 'forbidden.txt',
       mime_type: 'text/plain',
       status: 'uploaded',
-      storage_path: `${seeded.projectBId}/forbidden.txt`,
+      storage_path: `${seeded.studioBId}/${seeded.projectBId}/${seeded.documentBId}/forbidden.txt`,
     });
 
     const unauthorizedSessionInsert = await userInsert(seeded.userA, 'qa_sessions', {
@@ -318,6 +393,49 @@ describe('knowledge QA RLS', () => {
     expect(hiddenProjectSelect.status).toBe(200);
     expect(hiddenProjectSelect.body).toEqual([]);
   });
+
+  it('enforces storage path contract by project membership', async () => {
+    const ownObject = await userSelectStorageObjects(
+      seeded.userA,
+      `select=name,bucket_id&bucket_id=eq.qa-documents&name=eq.${encodeURIComponent(seeded.storageObjectAPath)}`,
+    );
+    const foreignObject = await userSelectStorageObjects(
+      seeded.userA,
+      `select=name,bucket_id&bucket_id=eq.qa-documents&name=eq.${encodeURIComponent(seeded.storageObjectBPath)}`,
+    );
+
+    const crossStudioInsert = await userInsertStorageObject(seeded.userA, {
+      bucket_id: 'qa-documents',
+      name: `${seeded.studioBId}/${seeded.projectBId}/${seeded.documentBId}/forbidden.txt`,
+      metadata: {'insert': 'forbidden'},
+    });
+
+    expect(ownObject.status).toBe(200);
+    expect(ownObject.body).toEqual([{name: seeded.storageObjectAPath, bucket_id: 'qa-documents'}]);
+    expect(foreignObject.status).toBe(200);
+    expect(foreignObject.body).toEqual([]);
+    expect([401, 403]).toContain(crossStudioInsert.status);
+  });
+
+  it('rejects child rows that reference mismatched project parents', async () => {
+    const inconsistentQaMessageInsert = await userInsert(seeded.userA, 'qa_messages', {
+      session_id: seeded.qaSessionBId,
+      project_id: seeded.projectAId,
+      role: 'user',
+      content: 'mismatched session/project link',
+      citations: [],
+      partial_context: false,
+      created_by: seeded.userA.id,
+    });
+
+    const inconsistentIngestionInsert = await userInsert(seeded.userA, 'ingestion_jobs', {
+      document_id: seeded.documentBId,
+      project_id: seeded.projectAId,
+      status: 'queued',
+      attempts: 0,
+    });
+
+    expect([400, 409]).toContain(inconsistentQaMessageInsert.status);
+    expect([400, 409]).toContain(inconsistentIngestionInsert.status);
+  });
 });
-
-

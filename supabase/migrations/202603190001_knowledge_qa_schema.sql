@@ -36,19 +36,24 @@ create table if not exists public.documents (
   summary text,
   failure_reason text,
   created_at timestamptz not null default timezone('utc', now()),
-  updated_at timestamptz not null default timezone('utc', now())
+  updated_at timestamptz not null default timezone('utc', now()),
+  unique (id, project_id)
 );
 
 create table if not exists public.document_chunks (
   id uuid primary key default gen_random_uuid(),
-  document_id uuid not null references public.documents(id) on delete cascade,
-  project_id uuid not null references public.projects(id) on delete cascade,
+  document_id uuid not null,
+  project_id uuid not null,
   chunk_index integer not null check (chunk_index >= 0),
   content text not null,
   token_count integer,
   embedding extensions.vector(1536),
   created_at timestamptz not null default timezone('utc', now()),
-  unique (document_id, chunk_index)
+  unique (document_id, chunk_index),
+  constraint document_chunks_document_project_fk
+    foreign key (document_id, project_id)
+    references public.documents(id, project_id)
+    on delete cascade
 );
 
 create table if not exists public.entity_snapshots (
@@ -70,31 +75,40 @@ create table if not exists public.qa_sessions (
   title text not null,
   created_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default timezone('utc', now()),
-  updated_at timestamptz not null default timezone('utc', now())
+  updated_at timestamptz not null default timezone('utc', now()),
+  unique (id, project_id)
 );
 
 create table if not exists public.qa_messages (
   id uuid primary key default gen_random_uuid(),
-  session_id uuid not null references public.qa_sessions(id) on delete cascade,
-  project_id uuid not null references public.projects(id) on delete cascade,
+  session_id uuid not null,
+  project_id uuid not null,
   role text not null check (role in ('user', 'assistant', 'system')),
   content text not null,
   citations jsonb not null default '[]'::jsonb,
   grounded boolean,
   partial_context boolean not null default false,
   created_by uuid references auth.users(id) on delete set null,
-  created_at timestamptz not null default timezone('utc', now())
+  created_at timestamptz not null default timezone('utc', now()),
+  constraint qa_messages_session_project_fk
+    foreign key (session_id, project_id)
+    references public.qa_sessions(id, project_id)
+    on delete cascade
 );
 
 create table if not exists public.ingestion_jobs (
   id uuid primary key default gen_random_uuid(),
-  document_id uuid not null references public.documents(id) on delete cascade,
-  project_id uuid not null references public.projects(id) on delete cascade,
+  document_id uuid not null,
+  project_id uuid not null,
   status text not null default 'queued' check (status in ('queued', 'processing', 'succeeded', 'failed')),
   attempts integer not null default 0 check (attempts >= 0),
   error_message text,
   created_at timestamptz not null default timezone('utc', now()),
-  updated_at timestamptz not null default timezone('utc', now())
+  updated_at timestamptz not null default timezone('utc', now()),
+  constraint ingestion_jobs_document_project_fk
+    foreign key (document_id, project_id)
+    references public.documents(id, project_id)
+    on delete cascade
 );
 
 create index if not exists idx_projects_studio_id on public.projects(studio_id);
@@ -184,8 +198,8 @@ stable
 set search_path = public
 as $$
   select case
-    when (storage.foldername(path))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-      then ((storage.foldername(path))[1])::uuid
+    when (storage.foldername(path))[2] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+      then ((storage.foldername(path))[2])::uuid
     else null
   end;
 $$;
@@ -440,6 +454,7 @@ using (
   bucket_id = 'qa-documents'
   and public.can_access_project(public.object_project_id(name))
 );
+
 
 
 
