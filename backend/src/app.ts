@@ -3,6 +3,7 @@ import express, {type Express, type NextFunction, type Request, type Response} f
 import {AuthError} from './lib/auth/requireUser.js';
 import {registerContextRoutes} from './routes/context.js';
 import {registerDocumentRoutes} from './routes/documents.js';
+import {registerQaRoutes} from './routes/qa.js';
 
 export interface CreateAppOptions {
   registerRoutes?: (app: Express) => void;
@@ -20,6 +21,7 @@ export function createApp(options: CreateAppOptions = {}) {
 
   registerDocumentRoutes(app);
   registerContextRoutes(app);
+  registerQaRoutes(app);
   options.registerRoutes?.(app);
 
   app.use((error: unknown, _request: Request, response: Response, next: NextFunction) => {
