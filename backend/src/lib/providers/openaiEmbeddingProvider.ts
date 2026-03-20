@@ -29,6 +29,14 @@ async function readErrorMessage(response: Response) {
   }
 }
 
+function normalizeEmbeddingRow(row: {embedding?: unknown}, index: number): number[] {
+  if (!Array.isArray(row.embedding) || !row.embedding.every((value) => typeof value === 'number')) {
+    throw new Error(`OpenAI embedding response missing embedding payload at index ${index}`);
+  }
+
+  return row.embedding;
+}
+
 export function createOpenAiEmbeddingProvider(options: OpenAiEmbeddingProviderOptions): EmbeddingProvider {
   const apiKey = options.apiKey.trim();
   if (!apiKey) {
@@ -56,9 +64,10 @@ export function createOpenAiEmbeddingProvider(options: OpenAiEmbeddingProviderOp
       }
 
       const payload = (await response.json()) as {
-        data?: Array<{embedding?: number[]}>;
+        data?: Array<{embedding?: unknown}>;
       };
-      const vectors = (payload.data ?? []).map((item) => item.embedding ?? []);
+      const rows = payload.data ?? [];
+      const vectors = rows.map((row, index) => normalizeEmbeddingRow(row, index));
       if (vectors.length !== request.inputs.length) {
         throw new Error('OpenAI embedding response size mismatch');
       }

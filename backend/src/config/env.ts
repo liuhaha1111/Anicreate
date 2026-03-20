@@ -1,8 +1,8 @@
 import type {ChatProviderName} from '../lib/providers/chatProvider.js';
 import type {EmbeddingProviderName} from '../lib/providers/embeddingProvider.js';
 
-const CHAT_PROVIDER_VALUES: readonly ChatProviderName[] = ['openai', 'google', 'anthropic', 'mock'];
-const EMBEDDING_PROVIDER_VALUES: readonly EmbeddingProviderName[] = ['openai', 'google', 'voyage', 'mock'];
+const CHAT_PROVIDER_VALUES: readonly ChatProviderName[] = ['openai', 'mock'];
+const EMBEDDING_PROVIDER_VALUES: readonly EmbeddingProviderName[] = ['openai', 'mock'];
 
 export interface BackendEnv {
   nodeEnv: string;
@@ -95,3 +95,4 @@ export function getEnv(): BackendEnv {
 
   return cachedEnv;
 }
+

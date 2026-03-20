@@ -1,4 +1,4 @@
-export type EmbeddingProviderName = 'openai' | 'google' | 'voyage' | 'mock';
+export type EmbeddingProviderName = 'openai' | 'mock';
 
 export interface EmbeddingRequest {
   model: string;

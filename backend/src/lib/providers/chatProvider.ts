@@ -1,4 +1,4 @@
-export type ChatProviderName = 'openai' | 'google' | 'anthropic' | 'mock';
+export type ChatProviderName = 'openai' | 'mock';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';

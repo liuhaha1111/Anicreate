@@ -69,6 +69,19 @@ describe('parseBackendEnv', () => {
 
     expect(() => parseBackendEnv(input)).toThrowError(/Invalid PORT: 65536/);
   });
+  it('rejects google chat provider because runtime supports openai|mock only', () => {
+    const input: Record<string, string> = createValidInput();
+    input.CHAT_PROVIDER = 'google';
+
+    expect(() => parseBackendEnv(input)).toThrowError(/Invalid CHAT_PROVIDER: google/);
+  });
+
+  it('rejects voyage embedding provider because runtime supports openai|mock only', () => {
+    const input: Record<string, string> = createValidInput();
+    input.EMBEDDING_PROVIDER = 'voyage';
+
+    expect(() => parseBackendEnv(input)).toThrowError(/Invalid EMBEDDING_PROVIDER: voyage/);
+  });
 
   it('requires OPENAI_API_KEY when chat provider is openai', () => {
     const input: Record<string, string> = createValidInput();
@@ -96,3 +109,4 @@ describe('parseBackendEnv', () => {
     expect(parsed.openAiApiKey).toBeNull();
   });
 });
+
