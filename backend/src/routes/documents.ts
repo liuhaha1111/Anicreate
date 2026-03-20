@@ -4,11 +4,42 @@ import {
   createDocumentUpload,
   type CreateDocumentUploadDeps,
 } from '../services/documents/createDocumentUpload.js';
+import {
+  listProjectDocuments,
+  type ListProjectDocumentsDeps,
+} from '../services/documents/listProjectDocuments.js';
+import {
+  triggerDocumentProcessing,
+  type TriggerDocumentProcessingDeps,
+} from '../services/ingestion/triggerDocumentProcessing.js';
 
-export interface DocumentsRouterDeps extends CreateDocumentUploadDeps {}
+export interface DocumentsRouterDeps extends CreateDocumentUploadDeps {
+  listProjectDocumentsFn?: typeof listProjectDocuments;
+  documentsStore?: ListProjectDocumentsDeps['store'];
+  triggerDocumentProcessingFn?: typeof triggerDocumentProcessing;
+  processingStore?: TriggerDocumentProcessingDeps['store'];
+}
 
 export function createDocumentsRouter(deps: DocumentsRouterDeps = {}) {
   const router = Router();
+
+  router.get('/projects/:projectId/documents', async (request, response) => {
+    const result = await (deps.listProjectDocumentsFn ?? listProjectDocuments)(
+      {
+        request,
+        projectId: request.params.projectId,
+      },
+      {
+        getAdminClient: deps.getAdminClient,
+        createRequestClient: deps.createRequestClient,
+        requireUserFn: deps.requireUserFn,
+        requireProjectAccessFn: deps.requireProjectAccessFn,
+        store: deps.documentsStore,
+      },
+    );
+
+    response.status(200).json(result);
+  });
 
   router.post('/projects/:projectId/documents', async (request, response) => {
     const result = await createDocumentUpload(
@@ -22,6 +53,25 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps = {}) {
     );
 
     response.status(201).json(result);
+  });
+
+  router.post('/projects/:projectId/documents/:documentId/process', async (request, response) => {
+    const result = await (deps.triggerDocumentProcessingFn ?? triggerDocumentProcessing)(
+      {
+        request,
+        projectId: request.params.projectId,
+        documentId: request.params.documentId,
+      },
+      {
+        getAdminClient: deps.getAdminClient,
+        createRequestClient: deps.createRequestClient,
+        requireUserFn: deps.requireUserFn,
+        requireProjectAccessFn: deps.requireProjectAccessFn,
+        store: deps.processingStore,
+      },
+    );
+
+    response.status(202).json(result);
   });
 
   return router;
