@@ -14,12 +14,22 @@ export interface BackendEnv {
   chatModel: string;
   embeddingProvider: EmbeddingProviderName;
   embeddingModel: string;
+  openAiApiKey: string | null;
 }
 
 function readRequired(input: NodeJS.ProcessEnv, key: string): string {
   const value = input[key];
   if (!value || !value.trim()) {
     throw new Error(`Missing required environment variable: ${key}`);
+  }
+
+  return value.trim();
+}
+
+function readOptional(input: NodeJS.ProcessEnv, key: string): string | null {
+  const value = input[key];
+  if (!value || !value.trim()) {
+    return null;
   }
 
   return value.trim();
@@ -57,6 +67,10 @@ function parseEmbeddingProvider(rawValue: string): EmbeddingProviderName {
 export function parseBackendEnv(input: NodeJS.ProcessEnv): BackendEnv {
   const chatProvider = parseChatProvider(readRequired(input, 'CHAT_PROVIDER'));
   const embeddingProvider = parseEmbeddingProvider(readRequired(input, 'EMBEDDING_PROVIDER'));
+  const openAiApiKey = readOptional(input, 'OPENAI_API_KEY');
+  if ((chatProvider === 'openai' || embeddingProvider === 'openai') && !openAiApiKey) {
+    throw new Error('Missing required environment variable: OPENAI_API_KEY');
+  }
 
   return {
     nodeEnv: input.NODE_ENV?.trim() || 'development',
@@ -68,6 +82,7 @@ export function parseBackendEnv(input: NodeJS.ProcessEnv): BackendEnv {
     chatModel: readRequired(input, 'CHAT_MODEL'),
     embeddingProvider,
     embeddingModel: readRequired(input, 'EMBEDDING_MODEL'),
+    openAiApiKey,
   };
 }
 

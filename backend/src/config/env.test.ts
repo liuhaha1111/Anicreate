@@ -12,6 +12,7 @@ function createValidInput() {
     CHAT_MODEL: 'gpt-5-mini',
     EMBEDDING_PROVIDER: 'openai',
     EMBEDDING_MODEL: 'text-embedding-3-small',
+    OPENAI_API_KEY: 'openai-key',
   };
 }
 
@@ -30,6 +31,7 @@ describe('parseBackendEnv', () => {
       supabaseAnonKey: 'anon-key',
       chatProvider: 'openai',
       embeddingProvider: 'openai',
+      openAiApiKey: 'openai-key',
     });
   });
 
@@ -66,5 +68,31 @@ describe('parseBackendEnv', () => {
     input.PORT = '65536';
 
     expect(() => parseBackendEnv(input)).toThrowError(/Invalid PORT: 65536/);
+  });
+
+  it('requires OPENAI_API_KEY when chat provider is openai', () => {
+    const input: Record<string, string> = createValidInput();
+    delete input.OPENAI_API_KEY;
+    input.EMBEDDING_PROVIDER = 'mock';
+
+    expect(() => parseBackendEnv(input)).toThrowError(/Missing required environment variable: OPENAI_API_KEY/);
+  });
+
+  it('requires OPENAI_API_KEY when embedding provider is openai', () => {
+    const input: Record<string, string> = createValidInput();
+    delete input.OPENAI_API_KEY;
+    input.CHAT_PROVIDER = 'mock';
+
+    expect(() => parseBackendEnv(input)).toThrowError(/Missing required environment variable: OPENAI_API_KEY/);
+  });
+
+  it('does not require OPENAI_API_KEY when both providers are mock', () => {
+    const input: Record<string, string> = createValidInput();
+    input.CHAT_PROVIDER = 'mock';
+    input.EMBEDDING_PROVIDER = 'mock';
+    delete input.OPENAI_API_KEY;
+
+    const parsed = parseBackendEnv(input);
+    expect(parsed.openAiApiKey).toBeNull();
   });
 });
