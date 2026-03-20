@@ -25,6 +25,7 @@ export function createApp(options: CreateAppOptions = {}) {
   registerContextRoutes(app);
   registerQaRoutes(app, {
     chatProvider: options.runtime?.chatProvider,
+    embeddingProvider: options.runtime?.embeddingProvider,
   });
   options.registerRoutes?.(app);
 
@@ -39,3 +40,4 @@ export function createApp(options: CreateAppOptions = {}) {
 
   return app;
 }
+

@@ -7,6 +7,7 @@ import {
   type RequireProjectAccessDeps,
 } from '../../lib/auth/requireProjectAccess.js';
 import {getEnv} from '../../config/env.js';
+import type {EmbeddingProvider} from '../../lib/providers/embeddingProvider.js';
 import {generateGroundedAnswer, type GenerateGroundedAnswerDeps, type GroundedAnswerResult} from './generateGroundedAnswer.js';
 import {
   retrieveContext,
@@ -36,6 +37,7 @@ export interface QaStore {
 }
 
 export interface CreateQaResponseDeps extends RequireProjectAccessDeps, Partial<GenerateGroundedAnswerDeps> {
+  embeddingProvider?: EmbeddingProvider;
   requireProjectAccessFn?: (
     request: Pick<Request, 'header'>,
     projectId: string,
@@ -228,3 +230,4 @@ export async function createQaResponse(
     partialContext: answer.partialContext,
   };
 }
+
