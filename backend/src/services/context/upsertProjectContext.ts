@@ -6,6 +6,8 @@ import {
   type ProjectAccessResult,
   type RequireProjectAccessDeps,
 } from '../../lib/auth/requireProjectAccess.js';
+import {getEnv} from '../../config/env.js';
+import type {EmbeddingProvider} from '../../lib/providers/embeddingProvider.js';
 import {
   buildEntitySnapshots,
   type BuildEntitySnapshotsInput,
@@ -23,10 +25,14 @@ export interface UpsertProjectContextResult {
   snapshotCount: number;
 }
 
+export interface EmbeddedEntitySnapshotRecord extends EntitySnapshotRecord {
+  embedding: number[];
+}
+
 export interface ProjectContextStore {
   replaceProjectSnapshots(
     projectId: string,
-    snapshots: EntitySnapshotRecord[],
+    snapshots: EmbeddedEntitySnapshotRecord[],
     requestClient?: SupabaseClient,
   ): Promise<void>;
 }
@@ -38,6 +44,8 @@ export interface UpsertProjectContextDeps extends RequireProjectAccessDeps {
     deps: RequireProjectAccessDeps,
   ) => Promise<ProjectAccessResult>;
   buildEntitySnapshotsFn?: (input: BuildEntitySnapshotsInput) => EntitySnapshotRecord[];
+  embeddingProvider?: EmbeddingProvider;
+  embeddingModel?: string;
   store?: ProjectContextStore;
 }
 
@@ -89,6 +97,7 @@ const defaultProjectContextStore: ProjectContextStore = {
       title: snapshot.title,
       content: snapshot.content,
       metadata: snapshot.metadata,
+      embedding: snapshot.embedding,
     }));
 
     if (rows.length > 0) {
@@ -121,6 +130,33 @@ const defaultProjectContextStore: ProjectContextStore = {
   },
 };
 
+async function embedSnapshots(
+  snapshots: EntitySnapshotRecord[],
+  deps: Pick<UpsertProjectContextDeps, 'embeddingProvider' | 'embeddingModel'>,
+): Promise<EmbeddedEntitySnapshotRecord[]> {
+  if (snapshots.length === 0) {
+    return [];
+  }
+
+  if (!deps.embeddingProvider) {
+    throw new AuthError(500, 'Embedding provider is required to sync project context');
+  }
+
+  const {vectors} = await deps.embeddingProvider.embed({
+    model: deps.embeddingModel ?? getEnv().embeddingModel,
+    inputs: snapshots.map((snapshot) => snapshot.content),
+  });
+
+  if (vectors.length !== snapshots.length) {
+    throw new AuthError(500, 'Embedding response size mismatch while syncing project context');
+  }
+
+  return snapshots.map((snapshot, index) => ({
+    ...snapshot,
+    embedding: vectors[index],
+  }));
+}
+
 export async function upsertProjectContext(
   input: UpsertProjectContextInput,
   deps: UpsertProjectContextDeps = {},
@@ -148,9 +184,10 @@ export async function upsertProjectContext(
   });
 
   const snapshots = (deps.buildEntitySnapshotsFn ?? buildEntitySnapshots)(input.payload);
+  const embeddedSnapshots = await embedSnapshots(snapshots, deps);
   await (deps.store ?? defaultProjectContextStore).replaceProjectSnapshots(
     access.project.id,
-    snapshots,
+    embeddedSnapshots,
     access.requestClient,
   );
 

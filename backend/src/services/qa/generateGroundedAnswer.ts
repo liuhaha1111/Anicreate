@@ -72,6 +72,29 @@ function fallbackAnswer(input: GenerateGroundedAnswerInput): GroundedAnswerResul
   };
 }
 
+function parseProviderPayload(content: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error('Chat provider returned malformed grounded answer JSON');
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Chat provider returned malformed grounded answer JSON');
+  }
+
+  return parsed as Record<string, unknown>;
+}
+
+function resolveAnswer(parsed: Record<string, unknown>): string {
+  if (typeof parsed.answer === 'string' && parsed.answer.trim()) {
+    return parsed.answer.trim();
+  }
+
+  throw new Error('Chat provider returned an invalid grounded answer payload');
+}
+
 export async function generateGroundedAnswer(
   input: GenerateGroundedAnswerInput,
   deps: GenerateGroundedAnswerDeps,
@@ -99,19 +122,10 @@ export async function generateGroundedAnswer(
     temperature: 0.2,
   });
 
-  let parsed: Record<string, unknown> | null = null;
-  try {
-    parsed = JSON.parse(completion.content) as Record<string, unknown>;
-  } catch {
-    parsed = null;
-  }
-
-  if (!parsed) {
-    return fallbackAnswer(input);
-  }
+  const parsed = parseProviderPayload(completion.content);
 
   return {
-    answer: typeof parsed.answer === 'string' && parsed.answer.trim() ? parsed.answer.trim() : fallbackAnswer(input).answer,
+    answer: resolveAnswer(parsed),
     grounded: parsed.grounded === true,
     confidence: normalizeConfidence(parsed.confidence),
     citations: resolveCitations(parsed.citations, input.contextItems),

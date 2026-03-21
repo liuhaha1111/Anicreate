@@ -26,7 +26,25 @@ export interface TriggerDocumentProcessingDeps extends RequireProjectAccessDeps 
     deps: RequireProjectAccessDeps,
   ) => Promise<ProjectAccessResult>;
   store?: TriggerDocumentProcessingStore;
+  embeddingProvider?: ProcessDocumentJobDeps['embeddingProvider'];
+  embeddingModel?: ProcessDocumentJobDeps['embeddingModel'];
   processDocumentJobFn?: (jobId: string, deps: ProcessDocumentJobDeps) => Promise<void>;
+  onBackgroundError?: (
+    error: unknown,
+    context: {jobId: string; documentId: string; projectId: string},
+  ) => void;
+}
+
+function reportBackgroundIngestionError(
+  error: unknown,
+  context: {jobId: string; documentId: string; projectId: string},
+) {
+  console.error('Background ingestion failed', {
+    jobId: context.jobId,
+    documentId: context.documentId,
+    projectId: context.projectId,
+    error,
+  });
 }
 
 export async function triggerDocumentProcessing(
@@ -62,10 +80,47 @@ export async function triggerDocumentProcessing(
     throw new AuthError(409, `Ingestion job is not queued: ${job.status}`);
   }
 
-  const hasStorageObject = await store.hasStorageObject(document.storagePath);
+  const jobClaimed = await store.claimQueuedJob(job.id);
+  if (!jobClaimed) {
+    const latestJob = await store.getLatestJobForDocument(document.id);
+    if (latestJob?.status === 'processing') {
+      throw new AuthError(409, 'Ingestion job is already processing');
+    }
+
+    if (latestJob) {
+      throw new AuthError(409, `Ingestion job is not queued: ${latestJob.status}`);
+    }
+
+    throw new AuthError(409, 'No queued ingestion job available');
+  }
+
+  await store.updateDocumentStatus(document.id, {status: 'processing', failureReason: null});
+
+  const revertPreLaunchClaim = async () => {
+    const [documentResult, jobResult] = await Promise.allSettled([
+      store.updateDocumentStatus(document.id, {status: 'uploaded', failureReason: null}),
+      store.updateJobStatus(job.id, {status: 'queued', errorMessage: null}),
+    ]);
+
+    if (documentResult.status === 'rejected') {
+      throw documentResult.reason;
+    }
+
+    if (jobResult.status === 'rejected') {
+      throw jobResult.reason;
+    }
+  };
+
+  let hasStorageObject = false;
+  try {
+    hasStorageObject = await store.hasStorageObject(document.storagePath);
+  } catch (error) {
+    await revertPreLaunchClaim();
+    throw error;
+  }
+
   if (!hasStorageObject) {
-    await store.updateDocumentStatus(document.id, {status: 'uploaded', failureReason: null});
-    await store.updateJobStatus(job.id, {status: 'queued', errorMessage: null});
+    await revertPreLaunchClaim();
     return {
       documentId: document.id,
       status: 'queued',
@@ -77,8 +132,18 @@ export async function triggerDocumentProcessing(
     void processDocumentJobFn(job.id, {
       store,
       readDocumentBytes: (storagePath) => store.readDocumentBytes(storagePath),
-    }).catch(() => undefined);
+      embeddingProvider: deps.embeddingProvider,
+      embeddingModel: deps.embeddingModel,
+    }).catch((error) => {
+      const onBackgroundError = deps.onBackgroundError ?? reportBackgroundIngestionError;
+      onBackgroundError(error, {
+        jobId: job.id,
+        documentId: document.id,
+        projectId: access.project.id,
+      });
+    });
   } catch {
+    await revertPreLaunchClaim();
     throw new AuthError(500, 'Failed to start ingestion job');
   }
 

@@ -4,11 +4,61 @@ import {
   createQaResponse,
   type CreateQaResponseDeps,
 } from '../services/qa/createQaResponse.js';
+import {
+  listQaMessages,
+  type ListQaMessagesDeps,
+} from '../services/qa/listQaMessages.js';
+import {
+  listQaSessions,
+  type ListQaSessionsDeps,
+} from '../services/qa/listQaSessions.js';
 
-export interface QaRouterDeps extends CreateQaResponseDeps {}
+export interface QaRouterDeps extends CreateQaResponseDeps {
+  listQaSessionsFn?: typeof listQaSessions;
+  listQaMessagesFn?: typeof listQaMessages;
+  sessionsStore?: ListQaSessionsDeps['store'];
+  messagesStore?: ListQaMessagesDeps['store'];
+}
 
 export function createQaRouter(deps: QaRouterDeps = {}) {
   const router = Router();
+
+  router.get('/projects/:projectId/qa/sessions', async (request, response) => {
+    const result = await (deps.listQaSessionsFn ?? listQaSessions)(
+      {
+        request,
+        projectId: request.params.projectId,
+      },
+      {
+        getAdminClient: deps.getAdminClient,
+        createRequestClient: deps.createRequestClient,
+        requireUserFn: deps.requireUserFn,
+        requireProjectAccessFn: deps.requireProjectAccessFn,
+        store: deps.sessionsStore,
+      },
+    );
+
+    response.status(200).json(result);
+  });
+
+  router.get('/projects/:projectId/qa/sessions/:sessionId/messages', async (request, response) => {
+    const result = await (deps.listQaMessagesFn ?? listQaMessages)(
+      {
+        request,
+        projectId: request.params.projectId,
+        sessionId: request.params.sessionId,
+      },
+      {
+        getAdminClient: deps.getAdminClient,
+        createRequestClient: deps.createRequestClient,
+        requireUserFn: deps.requireUserFn,
+        requireProjectAccessFn: deps.requireProjectAccessFn,
+        store: deps.messagesStore,
+      },
+    );
+
+    response.status(200).json(result);
+  });
 
   router.post('/projects/:projectId/qa', async (request, response) => {
     const result = await createQaResponse(

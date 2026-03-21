@@ -101,4 +101,26 @@ describe('generateGroundedAnswer', () => {
       partialContext: false,
     });
   });
+
+  it('throws when the real chat provider returns malformed json', async () => {
+    const chatProvider = {
+      complete: vi.fn().mockResolvedValue({
+        content: 'not-json',
+      }),
+    };
+
+    await expect(
+      generateGroundedAnswer(
+        {
+          question: 'Where does Aelin find the dormant machine?',
+          contextItems: createContextItems(),
+          partialContext: false,
+        },
+        {
+          chatProvider: chatProvider as never,
+          model: 'gpt-5-mini',
+        },
+      ),
+    ).rejects.toThrow(/malformed/i);
+  });
 });

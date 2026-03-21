@@ -1,6 +1,11 @@
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {AuthError} from '../../lib/auth/requireProjectAccess.js';
-import type {DocumentProcessingStore, StoredDocument, StoredIngestionJob} from './processDocumentJob.js';
+import type {
+  DocumentProcessingStore,
+  StoredDocument,
+  StoredDocumentChunk,
+  StoredIngestionJob,
+} from './processDocumentJob.js';
 
 export interface StoredIngestionJobWithStatus extends StoredIngestionJob {
   status: 'queued' | 'processing' | 'succeeded' | 'failed';
@@ -13,6 +18,7 @@ export interface TriggerDocumentRecord extends StoredDocument {
 export interface TriggerDocumentProcessingStore extends DocumentProcessingStore {
   getDocumentById(documentId: string, projectId: string): Promise<TriggerDocumentRecord | null>;
   getLatestJobForDocument(documentId: string): Promise<StoredIngestionJobWithStatus | null>;
+  claimQueuedJob(jobId: string): Promise<boolean>;
   hasStorageObject(storagePath: string): Promise<boolean>;
   readDocumentBytes(storagePath: string): Promise<Uint8Array>;
 }
@@ -128,11 +134,12 @@ export function createDocumentProcessingStore(requestClient: SupabaseClient): Tr
         return;
       }
 
-      const rows = chunks.map((content, chunkIndex) => ({
+      const rows = chunks.map((chunk: StoredDocumentChunk) => ({
         document_id: documentId,
         project_id: projectId,
-        chunk_index: chunkIndex,
-        content,
+        chunk_index: chunk.chunkIndex,
+        content: chunk.content,
+        embedding: chunk.embedding,
       }));
 
       const {error: insertError} = await requestClient.from('document_chunks').insert(rows);
@@ -169,8 +176,27 @@ export function createDocumentProcessingStore(requestClient: SupabaseClient): Tr
       }
     },
 
+    async claimQueuedJob(jobId) {
+      const {data, error} = await requestClient
+        .from('ingestion_jobs')
+        .update({
+          status: 'processing',
+          error_message: null,
+        })
+        .eq('id', jobId)
+        .eq('status', 'queued')
+        .select('id')
+        .maybeSingle();
+
+      if (error) {
+        throw new AuthError(500, `Failed to claim ingestion job: ${error.message}`);
+      }
+
+      return Boolean(data);
+    },
+
     async hasStorageObject(storagePath) {
-      const {data, error} = await requestClient.storage.from('qa-documents').download(storagePath);
+      const {data, error} = await requestClient.storage.from('qa-documents').exists(storagePath);
       if (error) {
         if (isStorageNotFound(error.message)) {
           return false;

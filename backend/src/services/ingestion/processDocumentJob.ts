@@ -1,3 +1,5 @@
+import type {EmbeddingProvider} from '../../lib/providers/embeddingProvider.js';
+import {getEnv} from '../../config/env.js';
 import {chunkText} from './chunkText.js';
 import {extractPdfText, extractUtf8Text} from './extractText.js';
 
@@ -14,10 +16,16 @@ export interface StoredDocument {
   storagePath: string;
 }
 
+export interface StoredDocumentChunk {
+  chunkIndex: number;
+  content: string;
+  embedding: number[];
+}
+
 export interface DocumentProcessingStore {
   getJob(jobId: string): Promise<StoredIngestionJob | null>;
   getDocument(documentId: string): Promise<StoredDocument | null>;
-  replaceChunks(documentId: string, projectId: string, chunks: string[]): Promise<void>;
+  replaceChunks(documentId: string, projectId: string, chunks: StoredDocumentChunk[]): Promise<void>;
   updateDocumentStatus(
     documentId: string,
     payload: {status: 'uploaded' | 'processing' | 'ready' | 'failed'; failureReason: string | null},
@@ -31,6 +39,8 @@ export interface DocumentProcessingStore {
 export interface ProcessDocumentJobDeps {
   store: DocumentProcessingStore;
   readDocumentBytes: (storagePath: string) => Promise<Uint8Array>;
+  embeddingProvider?: EmbeddingProvider;
+  embeddingModel?: string;
   extractPdfText?: (bytes: Uint8Array) => Promise<string>;
   chunkTextFn?: (input: string) => string[];
 }
@@ -46,6 +56,18 @@ function toFailureMessage(error: unknown) {
 function isStoragePendingError(error: unknown) {
   const message = toFailureMessage(error).toLowerCase();
   return /not found|not uploaded|enoent|missing|no such key/.test(message);
+}
+
+function pairChunksWithEmbeddings(chunks: string[], vectors: number[][]): StoredDocumentChunk[] {
+  if (vectors.length !== chunks.length) {
+    throw new Error('Embedding response size mismatch while processing document chunks');
+  }
+
+  return chunks.map((content, chunkIndex) => ({
+    chunkIndex,
+    content,
+    embedding: vectors[chunkIndex],
+  }));
 }
 
 export async function processDocumentJob(jobId: string, deps: ProcessDocumentJobDeps) {
@@ -70,7 +92,24 @@ export async function processDocumentJob(jobId: string, deps: ProcessDocumentJob
         : extractUtf8Text(bytes);
     const chunks = (deps.chunkTextFn ?? chunkText)(extractedText).filter((chunk) => chunk.trim().length > 0);
 
-    await deps.store.replaceChunks(document.id, job.projectId, chunks);
+    const chunkRows =
+      chunks.length === 0
+        ? []
+        : pairChunksWithEmbeddings(
+            chunks,
+            (
+              await (deps.embeddingProvider ?? {
+                async embed() {
+                  throw new Error('Embedding provider is required to process document chunks');
+                },
+              }).embed({
+                model: deps.embeddingModel ?? getEnv().embeddingModel,
+                inputs: chunks,
+              })
+            ).vectors,
+          );
+
+    await deps.store.replaceChunks(document.id, job.projectId, chunkRows);
     await deps.store.updateDocumentStatus(document.id, {status: 'ready', failureReason: null});
     await deps.store.updateJobStatus(job.id, {status: 'succeeded', errorMessage: null});
   } catch (error) {

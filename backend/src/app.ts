@@ -1,5 +1,6 @@
 import 'express-async-errors';
 import express, {type Express, type NextFunction, type Request, type Response} from 'express';
+import {getEnv} from './config/env.js';
 import type {AppRuntime} from './runtime/providers.js';
 import {AuthError} from './lib/auth/requireUser.js';
 import {registerContextRoutes} from './routes/context.js';
@@ -13,6 +14,7 @@ export interface CreateAppOptions {
 
 export function createApp(options: CreateAppOptions = {}) {
   const app = express();
+  const embeddingModel = options.runtime?.embeddingProvider ? getEnv().embeddingModel : undefined;
 
   app.disable('x-powered-by');
   app.use(express.json({limit: '1mb'}));
@@ -21,8 +23,14 @@ export function createApp(options: CreateAppOptions = {}) {
     response.status(200).json({status: 'ok'});
   });
 
-  registerDocumentRoutes(app);
-  registerContextRoutes(app);
+  registerDocumentRoutes(app, {
+    processingEmbeddingProvider: options.runtime?.embeddingProvider,
+    processingEmbeddingModel: embeddingModel,
+  });
+  registerContextRoutes(app, {
+    embeddingProvider: options.runtime?.embeddingProvider,
+    embeddingModel,
+  });
   registerQaRoutes(app, {
     chatProvider: options.runtime?.chatProvider,
     embeddingProvider: options.runtime?.embeddingProvider,
@@ -40,4 +48,3 @@ export function createApp(options: CreateAppOptions = {}) {
 
   return app;
 }
-

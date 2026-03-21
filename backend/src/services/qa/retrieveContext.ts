@@ -1,3 +1,6 @@
+import {getEnv} from '../../config/env.js';
+import type {EmbeddingProvider} from '../../lib/providers/embeddingProvider.js';
+
 export interface EntitySnapshotCandidate {
   id: string;
   projectId: string;
@@ -48,17 +51,23 @@ export interface RetrieveContextInput {
 }
 
 export interface RetrieveContextStore {
-  listEntitySnapshots(projectId: string): Promise<EntitySnapshotCandidate[]>;
-  listDocumentChunks(projectId: string): Promise<DocumentChunkCandidate[]>;
+  matchEntitySnapshots(projectId: string, embedding: number[], limit: number): Promise<EntitySnapshotCandidate[]>;
+  matchDocumentChunks(projectId: string, embedding: number[], limit: number): Promise<DocumentChunkCandidate[]>;
   countProcessingDocuments?(projectId: string): Promise<number>;
 }
 
 export interface RetrieveContextDeps {
   store: RetrieveContextStore;
+  embeddingProvider?: EmbeddingProvider;
+  embeddingModel?: string;
   maxTotalChars?: number;
+  snapshotLimit?: number;
+  chunkLimit?: number;
 }
 
 const DEFAULT_MAX_TOTAL_CHARS = 2000;
+const DEFAULT_SNAPSHOT_LIMIT = 8;
+const DEFAULT_CHUNK_LIMIT = 12;
 const SNAPSHOT_SCORE_BOOST = 0.08;
 const KEYWORD_SCORE_WEIGHT = 0.02;
 
@@ -145,14 +154,35 @@ function dedupeChunks(candidates: DocumentChunkCandidate[]) {
   return selected;
 }
 
+async function embedQuestion(question: string, deps: Pick<RetrieveContextDeps, 'embeddingProvider' | 'embeddingModel'>) {
+  if (!deps.embeddingProvider) {
+    throw new Error('Embedding provider is required to retrieve context');
+  }
+
+  const {vectors} = await deps.embeddingProvider.embed({
+    model: deps.embeddingModel ?? getEnv().embeddingModel,
+    inputs: [question],
+  });
+
+  if (vectors.length !== 1) {
+    throw new Error('Embedding response size mismatch while retrieving context');
+  }
+
+  return vectors[0];
+}
+
 export async function retrieveContext(
   input: RetrieveContextInput,
   deps: RetrieveContextDeps,
 ): Promise<RetrieveContextResult> {
   const maxTotalChars = deps.maxTotalChars ?? DEFAULT_MAX_TOTAL_CHARS;
+  const snapshotLimit = deps.snapshotLimit ?? DEFAULT_SNAPSHOT_LIMIT;
+  const chunkLimit = deps.chunkLimit ?? DEFAULT_CHUNK_LIMIT;
+  const questionEmbedding = await embedQuestion(input.question, deps);
+
   const [snapshots, chunks, processingCount] = await Promise.all([
-    deps.store.listEntitySnapshots(input.projectId),
-    deps.store.listDocumentChunks(input.projectId),
+    deps.store.matchEntitySnapshots(input.projectId, questionEmbedding, snapshotLimit),
+    deps.store.matchDocumentChunks(input.projectId, questionEmbedding, chunkLimit),
     deps.store.countProcessingDocuments?.(input.projectId) ?? Promise.resolve(0),
   ]);
 

@@ -6,7 +6,12 @@ function toBytes(input: string) {
 }
 
 describe('processDocumentJob', () => {
-  it('processes text documents into chunks and marks document ready', async () => {
+  it('processes text documents into embedded chunks and marks document ready', async () => {
+    const embeddingProvider = {
+      embed: vi.fn().mockResolvedValue({
+        vectors: [[0.1], [0.2]],
+      }),
+    };
     const store = {
       getJob: vi.fn().mockResolvedValue({id: 'job-1', documentId: 'doc-1', projectId: 'project-a'}),
       getDocument: vi.fn().mockResolvedValue({
@@ -23,9 +28,18 @@ describe('processDocumentJob', () => {
     await processDocumentJob('job-1', {
       store,
       readDocumentBytes: async () => toBytes('Alpha section.\n\nBeta section.'),
+      embeddingProvider,
+      embeddingModel: 'text-embedding-3-small',
     });
 
-    expect(store.replaceChunks).toHaveBeenCalledWith('doc-1', 'project-a', ['Alpha section.', 'Beta section.']);
+    expect(embeddingProvider.embed).toHaveBeenCalledWith({
+      model: 'text-embedding-3-small',
+      inputs: ['Alpha section.', 'Beta section.'],
+    });
+    expect(store.replaceChunks).toHaveBeenCalledWith('doc-1', 'project-a', [
+      {chunkIndex: 0, content: 'Alpha section.', embedding: [0.1]},
+      {chunkIndex: 1, content: 'Beta section.', embedding: [0.2]},
+    ]);
     expect(store.updateDocumentStatus).toHaveBeenCalledWith('doc-1', {
       status: 'ready',
       failureReason: null,
@@ -39,6 +53,11 @@ describe('processDocumentJob', () => {
   it('uses pdf extraction then the same chunking path', async () => {
     const extractPdfText = vi.fn().mockResolvedValue('PDF line one.\n\nPDF line two.');
     const chunkTextFn = vi.fn().mockReturnValue(['chunk-a', 'chunk-b']);
+    const embeddingProvider = {
+      embed: vi.fn().mockResolvedValue({
+        vectors: [[0.31], [0.32]],
+      }),
+    };
 
     const store = {
       getJob: vi.fn().mockResolvedValue({id: 'job-2', documentId: 'doc-2', projectId: 'project-a'}),
@@ -58,11 +77,20 @@ describe('processDocumentJob', () => {
       readDocumentBytes: async () => toBytes('ignored bytes'),
       extractPdfText,
       chunkTextFn,
+      embeddingProvider,
+      embeddingModel: 'text-embedding-3-small',
     });
 
     expect(extractPdfText).toHaveBeenCalledTimes(1);
     expect(chunkTextFn).toHaveBeenCalledWith('PDF line one.\n\nPDF line two.');
-    expect(store.replaceChunks).toHaveBeenCalledWith('doc-2', 'project-a', ['chunk-a', 'chunk-b']);
+    expect(embeddingProvider.embed).toHaveBeenCalledWith({
+      model: 'text-embedding-3-small',
+      inputs: ['chunk-a', 'chunk-b'],
+    });
+    expect(store.replaceChunks).toHaveBeenCalledWith('doc-2', 'project-a', [
+      {chunkIndex: 0, content: 'chunk-a', embedding: [0.31]},
+      {chunkIndex: 1, content: 'chunk-b', embedding: [0.32]},
+    ]);
   });
 
   it('returns the job to queued when the storage object is not uploaded yet', async () => {

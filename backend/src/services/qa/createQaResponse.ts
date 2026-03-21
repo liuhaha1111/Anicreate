@@ -15,6 +15,10 @@ import {
   type RetrieveContextResult,
 } from './retrieveContext.js';
 
+export type QaMessageStatus = 'completed' | 'failed';
+
+const FAILED_ASSISTANT_ANSWER = 'The grounded answer could not be generated right now. Please try again.';
+
 export interface CreateQaResponseInput {
   request: Pick<Request, 'header'>;
   projectId: string;
@@ -24,6 +28,8 @@ export interface CreateQaResponseInput {
 
 export interface CreateQaResponseResult extends GroundedAnswerResult {
   sessionId: string;
+  status: QaMessageStatus;
+  failureReason: string | null;
 }
 
 export interface QaSessionRecord {
@@ -89,47 +95,46 @@ function buildSessionTitle(question: string) {
 
 function createRetrieveContextStore(requestClient: SupabaseClient): RetrieveContextDeps['store'] {
   return {
-    async listEntitySnapshots(projectId) {
-      const {data, error} = await requestClient
-        .from('entity_snapshots')
-        .select('id,project_id,entity_type,entity_id,title,content')
-        .eq('project_id', projectId)
-        .limit(20);
+    async matchEntitySnapshots(projectId, embedding, limit) {
+      const {data, error} = await requestClient.rpc('match_entity_snapshots', {
+        target_project_id: projectId,
+        query_embedding: embedding,
+        match_count: limit,
+      });
 
       if (error) {
-        throw new Error(`Failed to load entity snapshots: ${error.message}`);
+        throw new Error(`Failed to match entity snapshots: ${error.message}`);
       }
 
-      return (data ?? []).map((row) => ({
+      return (data ?? []).map((row: Record<string, unknown>) => ({
         id: String(row.id),
         projectId: String(row.project_id),
         entityType: String(row.entity_type),
         entityId: String(row.entity_id),
         title: String(row.title ?? row.entity_id),
         content: String(row.content ?? ''),
+        semanticScore: Number(row.semantic_score ?? 0),
       }));
     },
-    async listDocumentChunks(projectId) {
-      const {data, error} = await requestClient
-        .from('document_chunks')
-        .select('id,project_id,document_id,chunk_index,content,documents(filename)')
-        .eq('project_id', projectId)
-        .limit(30);
+    async matchDocumentChunks(projectId, embedding, limit) {
+      const {data, error} = await requestClient.rpc('match_document_chunks', {
+        target_project_id: projectId,
+        query_embedding: embedding,
+        match_count: limit,
+      });
 
       if (error) {
-        throw new Error(`Failed to load document chunks: ${error.message}`);
+        throw new Error(`Failed to match document chunks: ${error.message}`);
       }
 
-      return (data ?? []).map((row) => ({
+      return (data ?? []).map((row: Record<string, unknown>) => ({
         id: String(row.id),
         projectId: String(row.project_id),
         documentId: String(row.document_id),
-        documentTitle:
-          row.documents && typeof row.documents === 'object' && 'filename' in row.documents
-            ? String(row.documents.filename)
-            : 'Document Chunk',
+        documentTitle: String(row.document_title ?? 'Document Chunk'),
         chunkIndex: Number(row.chunk_index ?? 0),
         content: String(row.content ?? ''),
+        semanticScore: Number(row.semantic_score ?? 0),
       }));
     },
     async countProcessingDocuments(projectId) {
@@ -145,6 +150,23 @@ function createRetrieveContextStore(requestClient: SupabaseClient): RetrieveCont
 
       return count ?? 0;
     },
+  };
+}
+
+function buildFailedAssistantResponse(sessionId: string, partialContext: boolean, error: unknown): CreateQaResponseResult {
+  const failureReason = error instanceof Error && error.message.trim()
+    ? error.message.trim()
+    : 'Grounded answer generation failed';
+
+  return {
+    sessionId,
+    answer: FAILED_ASSISTANT_ANSWER,
+    grounded: false,
+    confidence: 'low',
+    citations: [],
+    partialContext,
+    status: 'failed',
+    failureReason,
   };
 }
 
@@ -179,6 +201,7 @@ export async function createQaResponse(
     },
     {
       store: createRetrieveContextStore(access.requestClient),
+      embeddingProvider: deps.embeddingProvider,
     },
   );
 
@@ -197,37 +220,62 @@ export async function createQaResponse(
     citations: [],
     grounded: true,
     partial_context: retrieval.partialContext,
+    status: 'completed',
+    failure_reason: null,
     created_by: access.user.id,
   });
 
-  const answer = await generateGroundedAnswerFn(
-    {
-      question,
-      contextItems: retrieval.items,
-      partialContext: retrieval.partialContext,
-    },
-    answerDeps,
-  );
+  try {
+    const answer = await generateGroundedAnswerFn(
+      {
+        question,
+        contextItems: retrieval.items,
+        partialContext: retrieval.partialContext,
+      },
+      answerDeps,
+    );
 
-  await store.insertMessage('qa_messages', {
-    id: generateId(),
-    session_id: session.id,
-    project_id: access.project.id,
-    role: 'assistant',
-    content: answer.answer,
-    citations: answer.citations,
-    grounded: answer.grounded,
-    partial_context: answer.partialContext,
-    created_by: access.user.id,
-  });
+    await store.insertMessage('qa_messages', {
+      id: generateId(),
+      session_id: session.id,
+      project_id: access.project.id,
+      role: 'assistant',
+      content: answer.answer,
+      citations: answer.citations,
+      grounded: answer.grounded,
+      partial_context: answer.partialContext,
+      status: 'completed',
+      failure_reason: null,
+      created_by: access.user.id,
+    });
 
-  return {
-    sessionId: session.id,
-    answer: answer.answer,
-    grounded: answer.grounded,
-    confidence: answer.confidence,
-    citations: answer.citations,
-    partialContext: answer.partialContext,
-  };
+    return {
+      sessionId: session.id,
+      answer: answer.answer,
+      grounded: answer.grounded,
+      confidence: answer.confidence,
+      citations: answer.citations,
+      partialContext: answer.partialContext,
+      status: 'completed',
+      failureReason: null,
+    };
+  } catch (error) {
+    const failedResponse = buildFailedAssistantResponse(session.id, retrieval.partialContext, error);
+
+    await store.insertMessage('qa_messages', {
+      id: generateId(),
+      session_id: session.id,
+      project_id: access.project.id,
+      role: 'assistant',
+      content: failedResponse.answer,
+      citations: [],
+      grounded: false,
+      partial_context: failedResponse.partialContext,
+      status: 'failed',
+      failure_reason: failedResponse.failureReason,
+      created_by: access.user.id,
+    });
+
+    return failedResponse;
+  }
 }
-

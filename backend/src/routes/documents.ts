@@ -18,6 +18,8 @@ export interface DocumentsRouterDeps extends CreateDocumentUploadDeps {
   documentsStore?: ListProjectDocumentsDeps['store'];
   triggerDocumentProcessingFn?: typeof triggerDocumentProcessing;
   processingStore?: TriggerDocumentProcessingDeps['store'];
+  processingEmbeddingProvider?: TriggerDocumentProcessingDeps['embeddingProvider'];
+  processingEmbeddingModel?: TriggerDocumentProcessingDeps['embeddingModel'];
 }
 
 export function createDocumentsRouter(deps: DocumentsRouterDeps = {}) {
@@ -68,6 +70,8 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps = {}) {
         requireUserFn: deps.requireUserFn,
         requireProjectAccessFn: deps.requireProjectAccessFn,
         store: deps.processingStore,
+        embeddingProvider: deps.processingEmbeddingProvider,
+        embeddingModel: deps.processingEmbeddingModel,
       },
     );
 
