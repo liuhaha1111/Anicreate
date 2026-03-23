@@ -451,21 +451,8 @@ export default function KnowledgeQAWorkspace() {
         throw new Error(uploadError.message);
       }
 
-      const timestamp = new Date().toISOString();
-      setDocuments((previous) => [
-        {
-          id: upload.documentId,
-          projectId: currentProject.id,
-          filename: file.name,
-          mimeType: upload.uploadTarget.contentType,
-          status: 'uploaded',
-          summary: null,
-          failureReason: null,
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        },
-        ...previous.filter((document) => document.id !== upload.documentId),
-      ]);
+      await documentsApi.processDocument(currentProject.id, upload.documentId);
+      await loadDocuments(currentProject.id);
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : 'Failed to upload document');
     } finally {

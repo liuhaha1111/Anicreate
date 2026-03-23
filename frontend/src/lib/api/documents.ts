@@ -46,6 +46,11 @@ export function createDocumentsApi(client: HttpClient) {
         },
       });
     },
+    processDocument(projectId: string, documentId: string) {
+      return client.request<RetryDocumentResult>(`/api/projects/${projectId}/documents/${documentId}/process`, {
+        method: 'POST',
+      });
+    },
     retryDocument(projectId: string, documentId: string) {
       return client.request<RetryDocumentResult>(`/api/projects/${projectId}/documents/${documentId}/retry`, {
         method: 'POST',

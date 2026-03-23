@@ -163,30 +163,39 @@ describe('knowledge qa remote workspace', () => {
     expect(screen.queryByText(/this local prototype answer should not render/i)).not.toBeInTheDocument();
   });
 
-  it('uploads a document and renders uploaded, processing, ready, and failed document states', async () => {
+  it('uploads a document, triggers processing, and refreshes the server-backed document status', async () => {
     seedQaViewWithLocalPrototype();
     const uploadFn = vi.fn().mockResolvedValue({data: {path: 'studio-a/project-star-harbor/doc-uploaded/dock-brief.txt'}, error: null});
     const authClient = createAuthClient(uploadFn);
+    const requestLog: string[] = [];
+    let documentsRequestCount = 0;
     const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input));
       const method = init?.method ?? 'GET';
+      requestLog.push(`${method} ${url.pathname}`);
 
       if (method === 'GET' && url.pathname.endsWith('/api/projects/project-star-harbor/qa/sessions')) {
         return createJsonResponse([]);
       }
 
       if (method === 'GET' && url.pathname.endsWith('/api/projects/project-star-harbor/documents')) {
+        documentsRequestCount += 1;
+
+        if (documentsRequestCount === 1) {
+          return createJsonResponse([]);
+        }
+
         return createJsonResponse([
           {
-            id: 'doc-processing',
+            id: 'doc-uploaded',
             projectId: 'project-star-harbor',
-            filename: 'harbor-notes.pdf',
-            mimeType: 'application/pdf',
+            filename: 'dock-brief.txt',
+            mimeType: 'text/plain',
             status: 'processing',
             summary: null,
             failureReason: null,
-            createdAt: '2026-03-19T08:00:00.000Z',
-            updatedAt: '2026-03-19T08:10:00.000Z',
+            createdAt: '2026-03-19T08:20:00.000Z',
+            updatedAt: '2026-03-19T08:21:00.000Z',
           },
           {
             id: 'doc-ready',
@@ -224,6 +233,13 @@ describe('knowledge qa remote workspace', () => {
         }, 201);
       }
 
+      if (method === 'POST' && url.pathname.endsWith('/api/projects/project-star-harbor/documents/doc-uploaded/process')) {
+        return createJsonResponse({
+          documentId: 'doc-uploaded',
+          status: 'processing',
+        }, 202);
+      }
+
       return createJsonResponse({error: 'Unexpected route'}, 404);
     });
 
@@ -236,10 +252,19 @@ describe('knowledge qa remote workspace', () => {
     await waitFor(() => expect(uploadFn).toHaveBeenCalledTimes(1));
 
     const documentPanel = screen.getByRole('region', {name: /document library/i});
-    expect(within(documentPanel).getByText(/uploaded/i)).toBeInTheDocument();
+    expect(await within(documentPanel).findByText('dock-brief.txt')).toBeInTheDocument();
+    expect(within(documentPanel).queryByText(/^uploaded$/i)).not.toBeInTheDocument();
     expect(within(documentPanel).getByText(/processing/i)).toBeInTheDocument();
     expect(within(documentPanel).getByText(/ready/i)).toBeInTheDocument();
     expect(within(documentPanel).getByText(/failed/i)).toBeInTheDocument();
+
+    const createUploadIndex = requestLog.indexOf('POST /api/projects/project-star-harbor/documents');
+    const processIndex = requestLog.indexOf('POST /api/projects/project-star-harbor/documents/doc-uploaded/process');
+    const refreshedDocumentsIndex = requestLog.lastIndexOf('GET /api/projects/project-star-harbor/documents');
+
+    expect(createUploadIndex).toBeGreaterThan(-1);
+    expect(processIndex).toBeGreaterThan(createUploadIndex);
+    expect(refreshedDocumentsIndex).toBeGreaterThan(processIndex);
   });
 
   it('syncs project context before asking a question and renders citation cards from the backend answer', async () => {
@@ -613,4 +638,3 @@ describe('knowledge qa remote workspace', () => {
     expect(await screen.findByText(/aelin finds the dormant machine at the harbor dock/i)).toBeInTheDocument();
   });
 });
-
