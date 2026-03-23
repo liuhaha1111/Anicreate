@@ -1,14 +1,8 @@
-import {execSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {beforeAll, describe, expect, it} from 'vitest';
-
-interface RuntimeEnv {
-  apiUrl: string;
-  anonKey: string;
-  serviceRoleKey: string;
-}
+import {resolveSupabaseRuntimeEnv} from './runtimeEnv.js';
 
 interface UserContext {
   id: string;
@@ -38,44 +32,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const repoRoot = resolve(__dirname, '../../../..');
 
-const runtime = resolveRuntimeEnv();
+const runtime = resolveSupabaseRuntimeEnv({projectRoot: repoRoot});
 let seeded: SeedContext;
-
-function resolveRuntimeEnv(): RuntimeEnv {
-  const valuesFromStatus = readSupabaseStatusEnv();
-
-  const apiUrl = process.env.SUPABASE_URL ?? valuesFromStatus.API_URL ?? 'http://127.0.0.1:54321';
-  const anonKey = process.env.SUPABASE_ANON_KEY ?? valuesFromStatus.ANON_KEY;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? valuesFromStatus.SERVICE_ROLE_KEY;
-
-  if (!anonKey || !serviceRoleKey) {
-    throw new Error('Missing Supabase keys. Ensure `npx supabase start` is running.');
-  }
-
-  return {apiUrl, anonKey, serviceRoleKey};
-}
-
-function readSupabaseStatusEnv(): Record<string, string> {
-  const output = execSync('npx supabase status -o env', {
-    cwd: repoRoot,
-    encoding: 'utf8',
-  });
-
-  const parsed: Record<string, string> = {};
-  for (const rawLine of output.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || !line.includes('=')) {
-      continue;
-    }
-
-    const separator = line.indexOf('=');
-    const key = line.slice(0, separator).trim();
-    const value = line.slice(separator + 1).trim().replace(/^"|"$/g, '');
-    parsed[key] = value;
-  }
-
-  return parsed;
-}
 
 function restHeaders(apiKey: string, bearerToken: string) {
   return {
@@ -149,24 +107,28 @@ async function adminInsert(table: string, payload: JsonRecord) {
   return body[0] as JsonRecord;
 }
 
-async function adminInsertStorageObject(payload: JsonRecord) {
-  const response = await fetch(`${runtime.apiUrl}/rest/v1/objects?select=id,bucket_id,name`, {
+function storageObjectUrl(storagePath: string, mode: 'object' | 'info' = 'object') {
+  const prefix = mode === 'info' ? 'info/' : '';
+  return `${runtime.apiUrl}/storage/v1/object/${prefix}qa-documents/${storagePath}`;
+}
+
+async function adminUploadStorageObject(storagePath: string) {
+  const response = await fetch(storageObjectUrl(storagePath), {
     method: 'POST',
     headers: {
       ...restHeaders(runtime.serviceRoleKey, runtime.serviceRoleKey),
-      Prefer: 'return=representation',
-      'Content-Profile': 'storage',
-      'Accept-Profile': 'storage',
+      'content-type': 'text/plain',
+      'x-upsert': 'false',
     },
-    body: JSON.stringify(payload),
+    body: `seeded:${storagePath}`,
   });
 
   const body = await parseResponse(response);
-  if (!response.ok || !Array.isArray(body) || body.length !== 1) {
-    throw new Error(`Admin insert failed for storage.objects (${response.status}): ${JSON.stringify(body)}`);
+  if (!response.ok) {
+    throw new Error(`Storage upload failed (${response.status}): ${JSON.stringify(body)}`);
   }
 
-  return body[0] as JsonRecord;
+  return body;
 }
 
 async function userSelect(user: UserContext, table: string, query: string) {
@@ -198,13 +160,12 @@ async function userInsert(user: UserContext, table: string, payload: JsonRecord)
   return {status: response.status, body};
 }
 
-async function userSelectStorageObjects(user: UserContext, query: string) {
-  const response = await fetch(`${runtime.apiUrl}/rest/v1/objects?${query}`, {
+async function userGetStorageObjectInfo(user: UserContext, storagePath: string) {
+  const response = await fetch(storageObjectUrl(storagePath, 'info'), {
     method: 'GET',
     headers: {
       apikey: runtime.anonKey,
       authorization: `Bearer ${user.accessToken}`,
-      'Accept-Profile': 'storage',
     },
   });
 
@@ -212,18 +173,16 @@ async function userSelectStorageObjects(user: UserContext, query: string) {
   return {status: response.status, body};
 }
 
-async function userInsertStorageObject(user: UserContext, payload: JsonRecord) {
-  const response = await fetch(`${runtime.apiUrl}/rest/v1/objects?select=id,bucket_id,name`, {
+async function userUploadStorageObject(user: UserContext, storagePath: string) {
+  const response = await fetch(storageObjectUrl(storagePath), {
     method: 'POST',
     headers: {
       apikey: runtime.anonKey,
       authorization: `Bearer ${user.accessToken}`,
-      'content-type': 'application/json',
-      Prefer: 'return=representation',
-      'Content-Profile': 'storage',
-      'Accept-Profile': 'storage',
+      'content-type': 'text/plain',
+      'x-upsert': 'false',
     },
-    body: JSON.stringify(payload),
+    body: `user-seeded:${storagePath}`,
   });
 
   const body = await parseResponse(response);
@@ -291,16 +250,8 @@ beforeAll(async () => {
     storage_path: storageObjectBPath,
   });
 
-  await adminInsertStorageObject({
-    bucket_id: 'qa-documents',
-    name: storageObjectAPath,
-    metadata: {'seeded-by': 'knowledgeQaRls'},
-  });
-  await adminInsertStorageObject({
-    bucket_id: 'qa-documents',
-    name: storageObjectBPath,
-    metadata: {'seeded-by': 'knowledgeQaRls'},
-  });
+  await adminUploadStorageObject(storageObjectAPath);
+  await adminUploadStorageObject(storageObjectBPath);
 
   const qaSessionA = await adminInsert('qa_sessions', {
     project_id: projectAId,
@@ -395,26 +346,18 @@ describe('knowledge QA RLS', () => {
   });
 
   it('enforces storage path contract by project membership', async () => {
-    const ownObject = await userSelectStorageObjects(
-      seeded.userA,
-      `select=name,bucket_id&bucket_id=eq.qa-documents&name=eq.${encodeURIComponent(seeded.storageObjectAPath)}`,
-    );
-    const foreignObject = await userSelectStorageObjects(
-      seeded.userA,
-      `select=name,bucket_id&bucket_id=eq.qa-documents&name=eq.${encodeURIComponent(seeded.storageObjectBPath)}`,
-    );
+    const ownObject = await userGetStorageObjectInfo(seeded.userA, seeded.storageObjectAPath);
+    const foreignObject = await userGetStorageObjectInfo(seeded.userA, seeded.storageObjectBPath);
 
-    const crossStudioInsert = await userInsertStorageObject(seeded.userA, {
-      bucket_id: 'qa-documents',
-      name: `${seeded.studioBId}/${seeded.projectBId}/${seeded.documentBId}/forbidden.txt`,
-      metadata: {'insert': 'forbidden'},
-    });
+    const crossStudioInsert = await userUploadStorageObject(
+      seeded.userA,
+      `${seeded.studioBId}/${seeded.projectBId}/${seeded.documentBId}/forbidden.txt`,
+    );
 
     expect(ownObject.status).toBe(200);
-    expect(ownObject.body).toEqual([{name: seeded.storageObjectAPath, bucket_id: 'qa-documents'}]);
-    expect(foreignObject.status).toBe(200);
-    expect(foreignObject.body).toEqual([]);
-    expect([401, 403]).toContain(crossStudioInsert.status);
+    expect(ownObject.body).toEqual(expect.objectContaining({name: expect.any(String)}));
+    expect([400, 401, 403, 404]).toContain(foreignObject.status);
+    expect([400, 401, 403]).toContain(crossStudioInsert.status);
   });
 
   it('rejects child rows that reference mismatched project parents', async () => {

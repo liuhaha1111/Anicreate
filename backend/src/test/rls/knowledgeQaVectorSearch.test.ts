@@ -1,14 +1,8 @@
-import {execSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {beforeAll, describe, expect, it} from 'vitest';
-
-interface RuntimeEnv {
-  apiUrl: string;
-  anonKey: string;
-  serviceRoleKey: string;
-}
+import {resolveSupabaseRuntimeEnv} from './runtimeEnv.js';
 
 interface UserContext {
   id: string;
@@ -36,44 +30,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const repoRoot = resolve(__dirname, '../../../..');
 
-const runtime = resolveRuntimeEnv();
+const runtime = resolveSupabaseRuntimeEnv({projectRoot: repoRoot});
 let seeded: SeedContext;
-
-function resolveRuntimeEnv(): RuntimeEnv {
-  const valuesFromStatus = readSupabaseStatusEnv();
-
-  const apiUrl = process.env.SUPABASE_URL ?? valuesFromStatus.API_URL ?? 'http://127.0.0.1:54321';
-  const anonKey = process.env.SUPABASE_ANON_KEY ?? valuesFromStatus.ANON_KEY;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? valuesFromStatus.SERVICE_ROLE_KEY;
-
-  if (!anonKey || !serviceRoleKey) {
-    throw new Error('Missing Supabase keys. Ensure `npx supabase start` is running.');
-  }
-
-  return {apiUrl, anonKey, serviceRoleKey};
-}
-
-function readSupabaseStatusEnv(): Record<string, string> {
-  const output = execSync('npx supabase status -o env', {
-    cwd: repoRoot,
-    encoding: 'utf8',
-  });
-
-  const parsed: Record<string, string> = {};
-  for (const rawLine of output.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || !line.includes('=')) {
-      continue;
-    }
-
-    const separator = line.indexOf('=');
-    const key = line.slice(0, separator).trim();
-    const value = line.slice(separator + 1).trim().replace(/^"|"$/g, '');
-    parsed[key] = value;
-  }
-
-  return parsed;
-}
 
 function restHeaders(apiKey: string, bearerToken: string) {
   return {
