@@ -69,5 +69,10 @@ export function createQaApi(client: HttpClient) {
         },
       });
     },
+    retryMessage(projectId: string, sessionId: string, messageId: string) {
+      return client.request<AskQaQuestionResult>(`/api/projects/${projectId}/qa/sessions/${sessionId}/messages/${messageId}/retry`, {
+        method: 'POST',
+      });
+    },
   };
 }

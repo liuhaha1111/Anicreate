@@ -404,4 +404,213 @@ describe('knowledge qa remote workspace', () => {
     expect(screen.getByText(/could not be generated right now/i)).toBeInTheDocument();
     expect(screen.queryByText('Dock Notes')).not.toBeInTheDocument();
   });
+  it('shows a retry action for failed documents and refreshes the document status after retrying', async () => {
+    seedQaViewWithLocalPrototype();
+    const authClient = createAuthClient();
+    let documentsRequestCount = 0;
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.pathname.endsWith('/api/projects/project-star-harbor/qa/sessions')) {
+        return createJsonResponse([]);
+      }
+
+      if (method === 'GET' && url.pathname.endsWith('/api/projects/project-star-harbor/documents')) {
+        documentsRequestCount += 1;
+
+        if (documentsRequestCount === 1) {
+          return createJsonResponse([
+            {
+              id: 'doc-failed',
+              projectId: 'project-star-harbor',
+              filename: 'broken-notes.txt',
+              mimeType: 'text/plain',
+              status: 'failed',
+              summary: null,
+              failureReason: 'Parse failure',
+              createdAt: '2026-03-19T06:00:00.000Z',
+              updatedAt: '2026-03-19T06:10:00.000Z',
+            },
+          ]);
+        }
+
+        return createJsonResponse([
+          {
+            id: 'doc-failed',
+            projectId: 'project-star-harbor',
+            filename: 'broken-notes.txt',
+            mimeType: 'text/plain',
+            status: 'processing',
+            summary: null,
+            failureReason: null,
+            createdAt: '2026-03-19T06:00:00.000Z',
+            updatedAt: '2026-03-19T06:12:00.000Z',
+          },
+        ]);
+      }
+
+      if (method === 'POST' && url.pathname.endsWith('/api/projects/project-star-harbor/documents/doc-failed/retry')) {
+        return createJsonResponse({
+          documentId: 'doc-failed',
+          status: 'processing',
+        });
+      }
+
+      return createJsonResponse({error: 'Unexpected route'}, 404);
+    });
+
+    vi.stubGlobal('fetch', fetchFn);
+    renderAuthedApp(authClient);
+
+    const retryButton = await screen.findByRole('button', {name: /retry broken-notes.txt/i});
+    await userEvent.click(retryButton);
+
+    await waitFor(() =>
+      expect(fetchFn).toHaveBeenCalledWith(
+        expect.stringContaining('/api/projects/project-star-harbor/documents/doc-failed/retry'),
+        expect.objectContaining({method: 'POST'}),
+      ),
+    );
+    expect(await screen.findByText(/processing/i)).toBeInTheDocument();
+    expect(screen.queryByText(/parse failure/i)).not.toBeInTheDocument();
+  });
+
+  it('shows a retry action for failed assistant responses and refreshes the session messages after retrying', async () => {
+    seedQaViewWithLocalPrototype();
+    const authClient = createAuthClient();
+    let messageRequestCount = 0;
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.pathname.endsWith('/api/projects/project-star-harbor/qa/sessions')) {
+        return createJsonResponse([
+          {
+            id: 'qa-remote-1',
+            projectId: 'project-star-harbor',
+            title: 'Remote Dock Session',
+            createdAt: '2026-03-19T09:00:00.000Z',
+            updatedAt: '2026-03-19T09:10:00.000Z',
+          },
+        ]);
+      }
+
+      if (method === 'GET' && url.pathname.endsWith('/api/projects/project-star-harbor/qa/sessions/qa-remote-1/messages')) {
+        messageRequestCount += 1;
+
+        if (messageRequestCount === 1) {
+          return createJsonResponse([
+            {
+              id: 'user-message-1',
+              projectId: 'project-star-harbor',
+              sessionId: 'qa-remote-1',
+              role: 'user',
+              content: 'Where does Aelin find the dormant machine?',
+              citations: [],
+              grounded: true,
+              partialContext: false,
+              status: 'completed',
+              failureReason: null,
+              createdAt: '2026-03-19T09:09:00.000Z',
+            },
+            {
+              id: 'assistant-message-1',
+              projectId: 'project-star-harbor',
+              sessionId: 'qa-remote-1',
+              role: 'assistant',
+              content: 'The grounded answer could not be generated right now. Please try again.',
+              citations: [],
+              grounded: false,
+              partialContext: false,
+              status: 'failed',
+              failureReason: 'OpenAI response parse failed',
+              createdAt: '2026-03-19T09:10:00.000Z',
+            },
+          ]);
+        }
+
+        return createJsonResponse([
+          {
+            id: 'user-message-1',
+            projectId: 'project-star-harbor',
+            sessionId: 'qa-remote-1',
+            role: 'user',
+            content: 'Where does Aelin find the dormant machine?',
+            citations: [],
+            grounded: true,
+            partialContext: false,
+            status: 'completed',
+            failureReason: null,
+            createdAt: '2026-03-19T09:09:00.000Z',
+          },
+          {
+            id: 'assistant-message-1',
+            projectId: 'project-star-harbor',
+            sessionId: 'qa-remote-1',
+            role: 'assistant',
+            content: 'The grounded answer could not be generated right now. Please try again.',
+            citations: [],
+            grounded: false,
+            partialContext: false,
+            status: 'failed',
+            failureReason: 'OpenAI response parse failed',
+            createdAt: '2026-03-19T09:10:00.000Z',
+          },
+          {
+            id: 'assistant-message-2',
+            projectId: 'project-star-harbor',
+            sessionId: 'qa-remote-1',
+            role: 'assistant',
+            content: 'Aelin finds the dormant machine at the harbor dock.',
+            citations: [],
+            grounded: true,
+            partialContext: false,
+            status: 'completed',
+            failureReason: null,
+            createdAt: '2026-03-19T09:12:00.000Z',
+          },
+        ]);
+      }
+
+      if (method === 'GET' && url.pathname.endsWith('/api/projects/project-star-harbor/documents')) {
+        return createJsonResponse([]);
+      }
+
+      if (
+        method === 'POST' &&
+        url.pathname.endsWith('/api/projects/project-star-harbor/qa/sessions/qa-remote-1/messages/assistant-message-1/retry')
+      ) {
+        return createJsonResponse({
+          sessionId: 'qa-remote-1',
+          answer: 'Aelin finds the dormant machine at the harbor dock.',
+          grounded: true,
+          confidence: 'high',
+          citations: [],
+          partialContext: false,
+          status: 'completed',
+          failureReason: null,
+        });
+      }
+
+      return createJsonResponse({error: 'Unexpected route'}, 404);
+    });
+
+    vi.stubGlobal('fetch', fetchFn);
+    renderAuthedApp(authClient);
+
+    expect(await screen.findByText(/openai response parse failed/i)).toBeInTheDocument();
+
+    const retryButton = await screen.findByRole('button', {name: /retry assistant response/i});
+    await userEvent.click(retryButton);
+
+    await waitFor(() =>
+      expect(fetchFn).toHaveBeenCalledWith(
+        expect.stringContaining('/api/projects/project-star-harbor/qa/sessions/qa-remote-1/messages/assistant-message-1/retry'),
+        expect.objectContaining({method: 'POST'}),
+      ),
+    );
+    expect(await screen.findByText(/aelin finds the dormant machine at the harbor dock/i)).toBeInTheDocument();
+  });
 });
+

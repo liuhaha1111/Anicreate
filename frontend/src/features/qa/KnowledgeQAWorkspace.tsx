@@ -41,6 +41,14 @@ function createClientId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function normalizeMessages(messages: QaMessageRecord[]) {
+  return messages.map((message) => ({
+    ...message,
+    status: message.status ?? 'completed',
+    failureReason: message.failureReason ?? null,
+  }));
+}
+
 function buildProjectContextPayload(
   state: ReturnType<typeof useAppState>['state'],
   projectId: string,
@@ -144,8 +152,10 @@ function ChatPanel({
   isSending,
   messages,
   onDraftChange,
+  onRetryAssistant,
   onSend,
   projectName,
+  retryingMessageId,
   selectedSession,
 }: {
   draft: string;
@@ -153,8 +163,10 @@ function ChatPanel({
   isSending: boolean;
   messages: QaMessageRecord[];
   onDraftChange: (value: string) => void;
+  onRetryAssistant: (messageId: string) => Promise<void>;
   onSend: () => Promise<void>;
   projectName: string;
+  retryingMessageId: string | null;
   selectedSession: QaSessionSummary | null;
 }) {
   const isDisabled = !draft.trim() || isSending;
@@ -213,6 +225,21 @@ function ChatPanel({
                     {message.failureReason}
                   </p>
                 ) : null}
+                {isFailedAssistant ? (
+                  <div className="mt-4 flex justify-end">
+                    <button
+                      aria-label="Retry Assistant Response"
+                      className="rounded-xl border border-[#e63946]/35 bg-[#e63946]/10 px-4 py-2 text-sm font-medium text-[#ffd5d8] hover:border-[#e63946]/50 disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={retryingMessageId === message.id}
+                      onClick={() => {
+                        void onRetryAssistant(message.id);
+                      }}
+                      type="button"
+                    >
+                      {retryingMessageId === message.id ? 'Retrying...' : 'Retry Response'}
+                    </button>
+                  </div>
+                ) : null}
                 {message.partialContext ? <p className="mt-3 text-xs text-amber-200">Some project documents are still processing, so this answer may be incomplete.</p> : null}
                 {isAssistant && !isFailedAssistant && message.citations.length > 0 ? <CitationList citations={message.citations} /> : null}
               </article>
@@ -264,6 +291,8 @@ export default function KnowledgeQAWorkspace() {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [retryingDocumentId, setRetryingDocumentId] = useState<string | null>(null);
+  const [retryingMessageId, setRetryingMessageId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isStartingFresh, setIsStartingFresh] = useState(false);
   const getAccessToken = auth?.getAccessToken ?? (async () => null);
@@ -272,6 +301,19 @@ export default function KnowledgeQAWorkspace() {
   const [documentsApi] = useState(() => createDocumentsApi(httpClient));
   const [contextApi] = useState(() => createContextApi(httpClient));
   const {syncIfNeeded} = useProjectContextSync(contextApi.syncProjectContext);
+
+  async function loadDocuments(projectId: string) {
+    const remoteDocuments = await documentsApi.listDocuments(projectId);
+    setDocuments(remoteDocuments);
+  }
+
+  async function loadMessages(projectId: string, sessionId: string) {
+    const remoteMessages = await qaApi.listMessages(projectId, sessionId);
+    setMessagesBySession((previous) => ({
+      ...previous,
+      [sessionId]: normalizeMessages(remoteMessages),
+    }));
+  }
 
   useEffect(() => {
     if (!auth || !currentProject) {
@@ -346,15 +388,9 @@ export default function KnowledgeQAWorkspace() {
           return;
         }
 
-        const normalizedMessages = remoteMessages.map((message) => ({
-          ...message,
-          status: message.status ?? 'completed',
-          failureReason: message.failureReason ?? null,
-        }));
-
         setMessagesBySession((previous) => ({
           ...previous,
-          [selectedSessionId]: normalizedMessages,
+          [selectedSessionId]: normalizeMessages(remoteMessages),
         }));
       })
       .catch((nextError: unknown) => {
@@ -434,6 +470,38 @@ export default function KnowledgeQAWorkspace() {
       setError(nextError instanceof Error ? nextError.message : 'Failed to upload document');
     } finally {
       setIsUploading(false);
+    }
+  }
+
+  async function handleRetryDocument(documentId: string) {
+    setError(null);
+    setRetryingDocumentId(documentId);
+
+    try {
+      await documentsApi.retryDocument(currentProject.id, documentId);
+      await loadDocuments(currentProject.id);
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : 'Failed to retry document ingestion');
+    } finally {
+      setRetryingDocumentId(null);
+    }
+  }
+
+  async function handleRetryAssistant(messageId: string) {
+    if (!selectedSessionId) {
+      return;
+    }
+
+    setError(null);
+    setRetryingMessageId(messageId);
+
+    try {
+      await qaApi.retryMessage(currentProject.id, selectedSessionId, messageId);
+      await loadMessages(currentProject.id, selectedSessionId);
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : 'Failed to retry assistant response');
+    } finally {
+      setRetryingMessageId(null);
     }
   }
 
@@ -539,15 +607,20 @@ export default function KnowledgeQAWorkspace() {
           isSending={isSending}
           messages={messages}
           onDraftChange={setDraft}
+          onRetryAssistant={handleRetryAssistant}
           onSend={handleSend}
           projectName={currentProject.name}
+          retryingMessageId={retryingMessageId}
           selectedSession={selectedSession}
         />
-        <DocumentUploadPanel documents={documents} isUploading={isUploading} onUpload={handleUpload} />
+        <DocumentUploadPanel
+          documents={documents}
+          isUploading={isUploading}
+          onRetry={handleRetryDocument}
+          onUpload={handleUpload}
+          retryingDocumentId={retryingDocumentId}
+        />
       </div>
     </div>
   );
 }
-
-
-

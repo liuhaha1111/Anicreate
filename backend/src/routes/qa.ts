@@ -12,12 +12,18 @@ import {
   listQaSessions,
   type ListQaSessionsDeps,
 } from '../services/qa/listQaSessions.js';
+import {
+  retryQaMessage,
+  type RetryQaMessageDeps,
+} from '../services/qa/retryQaMessage.js';
 
 export interface QaRouterDeps extends CreateQaResponseDeps {
   listQaSessionsFn?: typeof listQaSessions;
   listQaMessagesFn?: typeof listQaMessages;
+  retryQaMessageFn?: typeof retryQaMessage;
   sessionsStore?: ListQaSessionsDeps['store'];
   messagesStore?: ListQaMessagesDeps['store'];
+  retryStore?: RetryQaMessageDeps['store'];
 }
 
 export function createQaRouter(deps: QaRouterDeps = {}) {
@@ -69,6 +75,29 @@ export function createQaRouter(deps: QaRouterDeps = {}) {
         sessionId: request.body?.sessionId ? String(request.body.sessionId) : null,
       },
       deps,
+    );
+
+    response.status(200).json(result);
+  });
+
+  router.post('/projects/:projectId/qa/sessions/:sessionId/messages/:messageId/retry', async (request, response) => {
+    const result = await (deps.retryQaMessageFn ?? retryQaMessage)(
+      {
+        request,
+        projectId: request.params.projectId,
+        sessionId: request.params.sessionId,
+        messageId: request.params.messageId,
+      },
+      {
+        getAdminClient: deps.getAdminClient,
+        createRequestClient: deps.createRequestClient,
+        requireUserFn: deps.requireUserFn,
+        requireProjectAccessFn: deps.requireProjectAccessFn,
+        embeddingProvider: deps.embeddingProvider,
+        chatProvider: deps.chatProvider,
+        model: deps.model,
+        store: deps.retryStore,
+      },
     );
 
     response.status(200).json(result);

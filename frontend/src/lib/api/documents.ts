@@ -27,6 +27,11 @@ export interface CreateDocumentUploadResult {
   };
 }
 
+export interface RetryDocumentResult {
+  documentId: string;
+  status: 'queued' | 'processing' | 'ready' | 'failed';
+}
+
 export function createDocumentsApi(client: HttpClient) {
   return {
     listDocuments(projectId: string) {
@@ -39,6 +44,11 @@ export function createDocumentsApi(client: HttpClient) {
           filename: input.filename,
           mimeType: input.mimeType,
         },
+      });
+    },
+    retryDocument(projectId: string, documentId: string) {
+      return client.request<RetryDocumentResult>(`/api/projects/${projectId}/documents/${documentId}/retry`, {
+        method: 'POST',
       });
     },
   };

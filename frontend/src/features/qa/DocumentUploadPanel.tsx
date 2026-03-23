@@ -28,11 +28,15 @@ function statusClassName(status: ProjectDocumentRecord['status']) {
 export default function DocumentUploadPanel({
   documents,
   isUploading,
+  onRetry,
   onUpload,
+  retryingDocumentId,
 }: {
   documents: ProjectDocumentRecord[];
   isUploading: boolean;
+  onRetry: (documentId: string) => Promise<void>;
   onUpload: (file: File) => Promise<void>;
+  retryingDocumentId: string | null;
 }) {
   return (
     <section aria-label="Document Library" className="rounded-2xl border border-white/5 bg-[#121316]/70 p-4">
@@ -81,6 +85,21 @@ export default function DocumentUploadPanel({
               </div>
               {document.summary ? <p className="mt-3 text-sm leading-6 text-stone-300">{document.summary}</p> : null}
               {document.failureReason ? <p className="mt-3 text-sm text-[#ff9aa2]">{document.failureReason}</p> : null}
+              {document.status === 'failed' ? (
+                <div className="mt-4 flex justify-end">
+                  <button
+                    aria-label={`Retry ${document.filename}`}
+                    className="rounded-xl border border-[#e63946]/35 bg-[#e63946]/10 px-4 py-2 text-sm font-medium text-[#ffd5d8] hover:border-[#e63946]/50 disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={retryingDocumentId === document.id}
+                    onClick={() => {
+                      void onRetry(document.id);
+                    }}
+                    type="button"
+                  >
+                    {retryingDocumentId === document.id ? 'Retrying...' : 'Retry'}
+                  </button>
+                </div>
+              ) : null}
             </article>
           ))
         )}
